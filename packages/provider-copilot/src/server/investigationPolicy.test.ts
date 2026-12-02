@@ -122,3 +122,23 @@ it("refuses tool calls Copilot would run without asking", async () => {
   assert.strictEqual(await decide("view", { path: "out" }, "/repo/"), "deny");
   assert.strictEqual(await decide("view", { path: "src/a.ts" }, "/repo/"), "allow");
 });
+
+it("lets an investigation search commit messages and name tree paths that start with ~", async () => {
+  const commands = ["git show :/fix", "git log :/fix", "git show HEAD:~x"];
+  const decisions = await Promise.all(
+    commands.map(async (command) => [
+      command,
+      (
+        await copilotInvestigationToolDecision(
+          { toolName: "bash", toolArgs: { command } },
+          "/repo",
+          async (path) => path,
+        )
+      ).permissionDecision,
+    ]),
+  );
+  assert.deepEqual(
+    decisions,
+    commands.map((command) => [command, "allow"]),
+  );
+});
