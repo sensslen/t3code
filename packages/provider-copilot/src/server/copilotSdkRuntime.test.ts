@@ -43,6 +43,7 @@ function makeFakes() {
   let startFailure: Error | undefined;
   let sendFailure: Error | undefined;
   let interruptFailure: Error | undefined;
+  let abortFailure: Error | undefined;
   let startCalls = 0;
   let listModelsCalls = 0;
   let sourceHistory: ReadonlyArray<SessionEvent> = [];
@@ -74,6 +75,11 @@ function makeFakes() {
       return `message:${prompt}`;
     },
     abort: async () => {
+      if (abortFailure !== undefined) {
+        const error = abortFailure;
+        abortFailure = undefined;
+        throw error;
+      }
       calls.push("abort");
     },
     interruptMainTurn: async (flushQueued) => {
@@ -180,6 +186,9 @@ function makeFakes() {
     },
     failNextInterrupt: (error: Error) => {
       interruptFailure = error;
+    },
+    failNextAbort: (error: Error) => {
+      abortFailure = error;
     },
     failPing: (error: Error) => {
       pingFailure = error;
@@ -1013,5 +1022,22 @@ it.effect("carries a steer's images to Copilot", () =>
     ]);
     fakes.emit(event("session.idle"));
     yield* Fiber.join(prompt);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("finishes a turn as end_turn when a cancel failed to abort it", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    const prompt = yield* startPrompt(runtime);
+    fakes.emit(event("assistant.turn_start"));
+    fakes.failNextAbort(new Error("abort rejected"));
+
+    const failure = yield* runtime.cancel.pipe(Effect.flip);
+    assert.include(failure.message, "abort rejected");
+
+    // The abort never landed, so the agent finishes its turn normally.
+    fakes.emit(event("session.idle", { aborted: false }));
+    assert.strictEqual((yield* Fiber.join(prompt)).stopReason, "end_turn");
   }).pipe(Effect.scoped),
 );
