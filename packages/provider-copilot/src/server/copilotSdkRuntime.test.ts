@@ -1041,3 +1041,21 @@ it.effect("finishes a turn as end_turn when a cancel failed to abort it", () =>
     assert.strictEqual((yield* Fiber.join(prompt)).stopReason, "end_turn");
   }).pipe(Effect.scoped),
 );
+
+it.effect("keeps an earlier steer's abort from counting as a cancel when a later steer fails", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    const prompt = yield* startPrompt(runtime);
+    fakes.emit(event("assistant.turn_start"));
+    yield* runtime.copilotSdk.steer({ text: "a" });
+
+    // Steer "a" interrupted the turn, but its idle has not arrived, so the agent still looks busy.
+    fakes.failNextInterrupt(new Error("interrupt rejected"));
+    const failure = yield* runtime.copilotSdk.steer({ text: "b" }).pipe(Effect.flip);
+    assert.include(failure.message, "interrupt rejected");
+
+    fakes.emit(event("session.idle", { aborted: true }));
+    assert.strictEqual((yield* Fiber.join(prompt)).stopReason, "end_turn");
+  }).pipe(Effect.scoped),
+);
