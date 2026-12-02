@@ -1059,3 +1059,28 @@ it.effect("keeps an earlier steer's abort from counting as a cancel when a later
     assert.strictEqual((yield* Fiber.join(prompt)).stopReason, "end_turn");
   }).pipe(Effect.scoped),
 );
+
+it.effect("finishes a turn as end_turn when Stop arrives after its normal idle was queued", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    const delivering = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    yield* runtime.handleSessionUpdate((notification) =>
+      notification.update.sessionUpdate === "agent_message_chunk"
+        ? Deferred.succeed(delivering, undefined).pipe(Effect.andThen(Deferred.await(release)))
+        : Effect.void,
+    );
+    const prompt = yield* startPrompt(runtime);
+    fakes.emit(event("assistant.turn_start"));
+    fakes.emit(event("assistant.message_delta", { deltaContent: "last words" }));
+    yield* Deferred.await(delivering);
+
+    // The agent already finished: this idle is queued behind the output still being delivered.
+    fakes.emit(event("session.idle", { aborted: false }));
+    yield* runtime.cancel;
+    yield* Deferred.succeed(release, undefined);
+
+    assert.strictEqual((yield* Fiber.join(prompt)).stopReason, "end_turn");
+  }).pipe(Effect.scoped),
+);
