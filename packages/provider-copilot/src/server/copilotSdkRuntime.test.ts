@@ -1084,3 +1084,21 @@ it.effect("finishes a turn as end_turn when Stop arrives after its normal idle w
     assert.strictEqual((yield* Fiber.join(prompt)).stopReason, "end_turn");
   }).pipe(Effect.scoped),
 );
+
+it.effect("offers a model the catalog gained before a later session load", () =>
+  Effect.gen(function* () {
+    const fakes = makeFakes();
+    fakes.setModels([{ id: "model-a", name: "A" } as Model], undefined);
+    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    yield* runtime.start();
+
+    fakes.setModels(
+      [{ id: "model-a", name: "A" } as Model, { id: "model-b", name: "B" } as Model],
+      undefined,
+    );
+    yield* runtime.loadSession("session-2");
+
+    yield* runtime.setConfigOption("model", "model-b");
+    assert.include(fakes.calls, "model:model-b");
+  }).pipe(Effect.scoped),
+);
