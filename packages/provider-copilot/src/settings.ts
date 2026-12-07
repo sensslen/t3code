@@ -9,14 +9,14 @@ export const GitHubCopilotSettings = makeProviderSettingsSchema(
       Schema.withDecodingDefault(Effect.succeed(false)),
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
-    // Empty runs the CLI bundled with the SDK, which always speaks the SDK's protocol.
+    // Empty runs the CLI T3 Code installs for its SDK, which always speaks the SDK's protocol.
     binaryPath: TrimmedString.pipe(
       Schema.withDecodingDefault(Effect.succeed("")),
       Schema.annotateKey({
         title: "Binary path",
         description:
-          "Path to a GitHub Copilot CLI to run instead of the one bundled with T3 Code. Leave empty to use the bundled one.",
-        providerSettingsForm: { placeholder: "Bundled with T3 Code", clearWhenEmpty: "omit" },
+          "Path to a GitHub Copilot CLI to run instead of the one T3 Code installs. Leave empty to use that one.",
+        providerSettingsForm: { placeholder: "Installed by T3 Code", clearWhenEmpty: "omit" },
       }),
     ),
     customModels: Schema.Array(CustomModelSetting).pipe(

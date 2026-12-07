@@ -32,6 +32,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import type { GitHubCopilotSettings } from "../settings.ts";
+import type { CopilotCliInstall } from "./copilotCliInstall.ts";
 import {
   isWindowsShim,
   makeCopilotSdkClient,
@@ -292,6 +293,7 @@ export const checkGitHubCopilotProviderStatus = Effect.fn("checkGitHubCopilotPro
   function* (
     settings: GitHubCopilotSettings,
     environment: NodeJS.ProcessEnv,
+    installCli: CopilotCliInstall,
     makeClient: typeof makeCopilotSdkClient = makeCopilotSdkClient,
   ): Effect.fn.Return<ServerProviderDraft, never, FileSystem.FileSystem | Path.Path> {
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
@@ -305,7 +307,9 @@ export const checkGitHubCopilotProviderStatus = Effect.fn("checkGitHubCopilotPro
       });
     }
 
-    const launch = yield* resolveCopilotCli(settings.binaryPath, environment).pipe(Effect.result);
+    const launch = yield* resolveCopilotCli(settings.binaryPath, environment, installCli).pipe(
+      Effect.result,
+    );
     if (Result.isFailure(launch)) {
       return snapshot(settings, checkedAt, {
         installed: false,
@@ -327,10 +331,10 @@ export const checkGitHubCopilotProviderStatus = Effect.fn("checkGitHubCopilotPro
         status: "error",
         auth: { status: "unknown" },
         message:
-          notStarted && command === undefined
-            ? "Could not start the GitHub Copilot CLI bundled with T3 Code."
+          notStarted && settings.binaryPath === ""
+            ? "Could not start the GitHub Copilot CLI that T3 Code installed."
             : // The SDK cannot spawn a shim, so one with no copilot.exe found behind it fails here.
-              notStarted && command !== undefined && isWindowsShim(command)
+              notStarted && isWindowsShim(command)
               ? `Could not find copilot.exe behind ${command}. Set Binary path in the provider settings to copilot.exe.`
               : "Could not read your GitHub Copilot account from the CLI.",
       });
@@ -369,10 +373,13 @@ export const checkGitHubCopilotProviderStatus = Effect.fn("checkGitHubCopilotPro
 export const checkGitHubCopilotUsageLimits = Effect.fn("checkGitHubCopilotUsageLimits")(function* (
   settings: GitHubCopilotSettings,
   environment: NodeJS.ProcessEnv,
+  installCli: CopilotCliInstall,
   makeClient: typeof makeCopilotSdkClient = makeCopilotSdkClient,
 ): Effect.fn.Return<ServerProviderUsageLimits, never, FileSystem.FileSystem | Path.Path> {
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
-  const launch = yield* resolveCopilotCli(settings.binaryPath, environment).pipe(Effect.result);
+  const launch = yield* resolveCopilotCli(settings.binaryPath, environment, installCli).pipe(
+    Effect.result,
+  );
   if (Result.isFailure(launch)) {
     return makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed" });
   }

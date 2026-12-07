@@ -1,7 +1,8 @@
 # GitHub Copilot
 
-T3 Code can run GitHub Copilot as its own provider. It ships with its own copy of the Copilot CLI, so
-there is nothing to install. This is separate from Copilot in the [ACP Registry](./providers-acp.md),
+T3 Code can run GitHub Copilot as its own provider. The first time it starts the provider, it
+downloads the Copilot CLI that matches its Copilot SDK (about 100 MB) into `tools/copilot-cli` in
+its home directory, so there is nothing to install. This is separate from Copilot in the [ACP Registry](./providers-acp.md),
 which keeps working as before.
 
 GitHub Copilot is an early-access provider, and it relies on an experimental Copilot API.
@@ -72,4 +73,4 @@ available on Windows, so choose another model for them there.
 ## If Copilot reports it is not compatible
 
 This only happens when **Binary path** points at a Copilot CLI that speaks a different protocol than
-T3 Code. Clear **Binary path** to use the copy that ships with T3 Code, which always matches it.
+T3 Code. Clear **Binary path** to use the copy T3 Code installs, which always matches it.

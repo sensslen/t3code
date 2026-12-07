@@ -22,6 +22,7 @@
   },
   "dependencies": {
     "@microsoft/copilot-sdk": "2.0.8",
+    "@noble/hashes": "catalog:",
     "@t3tools/contracts": "workspace:*",
     "@t3tools/provider-acp": "workspace:*",
     "@t3tools/provider-acp-registry": "workspace:*",

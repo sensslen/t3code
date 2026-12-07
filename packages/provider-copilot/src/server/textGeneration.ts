@@ -13,6 +13,7 @@ import * as Path from "effect/Path";
 import type * as Schema from "effect/Schema";
 
 import type { GitHubCopilotSettings } from "../settings.ts";
+import type { CopilotCliInstall } from "./copilotCliInstall.ts";
 import { makeCopilotSdkClient, resolveCopilotCli } from "./copilotSdkClient.ts";
 
 const PROVIDER = "GitHub Copilot";
@@ -25,6 +26,7 @@ export function makeGitHubCopilotTextGeneration(input: {
   readonly environment: NodeJS.ProcessEnv;
   readonly fileSystem: FileSystem.FileSystem;
   readonly path: Path.Path;
+  readonly installCli: CopilotCliInstall;
   readonly makeClient?: typeof makeCopilotSdkClient;
 }): ProviderTextGeneration {
   const makeClient = input.makeClient ?? makeCopilotSdkClient;
@@ -33,7 +35,11 @@ export function makeGitHubCopilotTextGeneration(input: {
     if (request.investigate !== undefined && (yield* HostProcess.Platform) === "win32") {
       return yield* investigationUnsupported(request.operation, PROVIDER);
     }
-    const command = yield* resolveCopilotCli(input.settings.binaryPath, input.environment).pipe(
+    const command = yield* resolveCopilotCli(
+      input.settings.binaryPath,
+      input.environment,
+      input.installCli,
+    ).pipe(
       Effect.provideService(FileSystem.FileSystem, input.fileSystem),
       Effect.provideService(Path.Path, input.path),
       Effect.mapError(

@@ -261,6 +261,7 @@ it.layer(makeTestLayer(), { excludeTestServices: true })(
             environment: {},
             fileSystem: yield* FileSystem.FileSystem,
             path: yield* Path.Path,
+            installCli: Effect.die("the fake runtime needs no CLI"),
             selfInvocation: yield* resolveSelfInvocation(),
             makeRuntime: (runtimeInput) =>
               makeCopilotSdkRuntime({

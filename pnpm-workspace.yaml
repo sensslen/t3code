@@ -160,6 +160,15 @@ overrides:
   "@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-linux-x64-musl": "-"
   "@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-win32-arm64": "-"
   "@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-win32-x64": "-"
+  # T3 downloads the Copilot CLI on first use, so the SDK's 230 MB platform packages stay out of installs.
+  "@microsoft/copilot-sdk>@microsoft/copilot-sdk-darwin-arm64": "-"
+  "@microsoft/copilot-sdk>@microsoft/copilot-sdk-darwin-x64": "-"
+  "@microsoft/copilot-sdk>@microsoft/copilot-sdk-linux-arm64": "-"
+  "@microsoft/copilot-sdk>@microsoft/copilot-sdk-linux-x64": "-"
+  "@microsoft/copilot-sdk>@microsoft/copilot-sdk-linuxmusl-arm64": "-"
+  "@microsoft/copilot-sdk>@microsoft/copilot-sdk-linuxmusl-x64": "-"
+  "@microsoft/copilot-sdk>@microsoft/copilot-sdk-win32-arm64": "-"
+  "@microsoft/copilot-sdk>@microsoft/copilot-sdk-win32-x64": "-"
   "@clerk/backend": "catalog:"
   "@clerk/clerk-js": "catalog:"
   "@clerk/clerk-js>@base-org/account": "-"
@@ -415,11 +424,3 @@ minimumReleaseAgeExclude:
   - gt-react@12.0.0-samsara.15
   - gt@3.0.0-samsara.16
   - "@microsoft/copilot-sdk@2.0.8"
-  - "@microsoft/copilot-sdk-darwin-arm64@2.0.8"
-  - "@microsoft/copilot-sdk-darwin-x64@2.0.8"
-  - "@microsoft/copilot-sdk-linux-arm64@2.0.8"
-  - "@microsoft/copilot-sdk-linux-x64@2.0.8"
-  - "@microsoft/copilot-sdk-linuxmusl-arm64@2.0.8"
-  - "@microsoft/copilot-sdk-linuxmusl-x64@2.0.8"
-  - "@microsoft/copilot-sdk-win32-arm64@2.0.8"
-  - "@microsoft/copilot-sdk-win32-x64@2.0.8"

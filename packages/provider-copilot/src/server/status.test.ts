@@ -10,6 +10,7 @@ import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
 import { GitHubCopilotSettings } from "../settings.ts";
+import { type CopilotCliInstall, CopilotCliInstallError } from "./copilotCliInstall.ts";
 import { resolveQuotaResetDate, type CopilotSdkClient } from "./copilotSdkClient.ts";
 import {
   checkGitHubCopilotProviderStatus,
@@ -21,6 +22,7 @@ import {
 } from "./status.ts";
 
 const decodeSettings = Schema.decodeSync(GitHubCopilotSettings);
+const INSTALLED_CLI = "/t3/tools/copilot-cli/copilot-runtime";
 
 const model = (overrides: Partial<Model>) =>
   ({ id: "m", name: "M", capabilities: {}, ...overrides }) as Model;
@@ -231,13 +233,17 @@ it.effect("force stops a CLI that will not shut down", () =>
   }),
 );
 
-it.effect("reports the bundled CLI's own version, or a Binary path that does not exist", () =>
+it.effect("reports the installed CLI's own version, or why there is no CLI to run", () =>
   Effect.gen(function* () {
-    const commands: Array<string | undefined> = [];
-    const check = (binaryPath: string) =>
+    const commands: Array<string> = [];
+    const check = (
+      binaryPath: string,
+      installCli: CopilotCliInstall = Effect.succeed(INSTALLED_CLI),
+    ) =>
       checkGitHubCopilotProviderStatus(
         decodeSettings({ enabled: true, binaryPath }),
         {},
+        installCli,
         ({ command }) => {
           commands.push(command);
           return probeClient({
@@ -249,27 +255,39 @@ it.effect("reports the bundled CLI's own version, or a Binary path that does not
         },
       );
 
-    const bundled = yield* check("");
+    const installed = yield* check("");
     const missing = yield* check("no-such-copilot-cli");
+    const offline = yield* check(
+      "",
+      Effect.fail(new CopilotCliInstallError({ detail: "Could not download the package." })),
+    );
 
-    assert.deepEqual(commands, [undefined]);
-    assert.strictEqual(bundled.status, "ready");
-    assert.strictEqual(bundled.version, "1.0.121");
+    assert.deepEqual(commands, [INSTALLED_CLI]);
+    assert.strictEqual(installed.status, "ready");
+    assert.strictEqual(installed.version, "1.0.121");
     assert.strictEqual(missing.status, "error");
     assert.include(missing.message, "no-such-copilot-cli");
+    assert.strictEqual(offline.installed, false);
+    assert.strictEqual(
+      offline.message,
+      "Could not install the GitHub Copilot CLI: Could not download the package.",
+    );
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
-it.effect("blames the bundled CLI's startup only when it did not start", () =>
+it.effect("blames the installed CLI's startup only when it did not start", () =>
   Effect.gen(function* () {
     const check = (client: Partial<CopilotSdkClient>) =>
-      checkGitHubCopilotProviderStatus(decodeSettings({ enabled: true }), {}, () =>
-        probeClient(client),
+      checkGitHubCopilotProviderStatus(
+        decodeSettings({ enabled: true }),
+        {},
+        Effect.succeed(INSTALLED_CLI),
+        () => probeClient(client),
       );
 
     const notStarted = yield* check({
       start: async () => {
-        throw new Error("Could not resolve @microsoft/copilot-sdk-win32-x64.");
+        throw new Error("spawn EACCES");
       },
     });
     const started = yield* check({
@@ -283,7 +301,7 @@ it.effect("blames the bundled CLI's startup only when it did not start", () =>
 
     assert.strictEqual(
       notStarted.message,
-      "Could not start the GitHub Copilot CLI bundled with T3 Code.",
+      "Could not start the GitHub Copilot CLI that T3 Code installed.",
     );
     assert.strictEqual(started.message, "Could not read your GitHub Copilot account from the CLI.");
   }).pipe(Effect.provide(NodeServices.layer)),

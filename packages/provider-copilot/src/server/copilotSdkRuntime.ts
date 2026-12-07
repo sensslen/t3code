@@ -596,7 +596,7 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
       } catch (cause) {
         throw String(cause).includes("protocol version mismatch")
           ? new Error(
-              "The GitHub Copilot CLI in Binary path speaks a different protocol than T3 Code. Clear Binary path in the provider settings to use the CLI bundled with T3 Code.",
+              "The GitHub Copilot CLI in Binary path speaks a different protocol than T3 Code. Clear Binary path in the provider settings to use the CLI T3 Code installs.",
             )
           : cause;
       }

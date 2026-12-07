@@ -32,10 +32,11 @@ import {
 } from "./status.ts";
 import { makeGitHubCopilotTextGeneration } from "./textGeneration.ts";
 import { gitHubCopilotUsageReader } from "./usage.ts";
+import { makeHostCopilotCliInstaller } from "./copilotCliInstall.ts";
 
 const DRIVER_KIND = ProviderDriverKind.make("githubCopilot");
 const decodeSettings = Schema.decodeSync(GitHubCopilotSettings);
-// The Copilot CLI ships inside T3 Code and updates with it, so there is no separate update.
+// T3 Code installs the Copilot CLI its SDK needs and replaces it with each SDK update.
 const MAINTENANCE = makeManualOnlyProviderMaintenanceCapabilities({
   provider: DRIVER_KIND,
   packageName: null,
@@ -87,6 +88,7 @@ export const GitHubCopilotDriver: ProviderDriver<
       continuationGroupKey: continuationIdentity.continuationKey,
     });
     const effectiveConfig = { ...config, enabled } satisfies GitHubCopilotSettings;
+    const installCli = yield* makeHostCopilotCliInstaller(processEnv);
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
     const snapshot = yield* makeManagedServerProvider<
       ProviderSnapshotSettings<GitHubCopilotSettings>
@@ -99,13 +101,13 @@ export const GitHubCopilotDriver: ProviderDriver<
         buildInitialGitHubCopilotProviderSnapshot(settings.provider).pipe(
           Effect.map(stampIdentity),
         ),
-      checkProvider: checkGitHubCopilotProviderStatus(effectiveConfig, processEnv).pipe(
+      checkProvider: checkGitHubCopilotProviderStatus(effectiveConfig, processEnv, installCli).pipe(
         Effect.map(stampIdentity),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
       ),
-      checkUsageLimits: checkGitHubCopilotUsageLimits(effectiveConfig, processEnv).pipe(
+      checkUsageLimits: checkGitHubCopilotUsageLimits(effectiveConfig, processEnv, installCli).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
       ),
@@ -156,6 +158,7 @@ export const GitHubCopilotDriver: ProviderDriver<
         environment: processEnv,
         fileSystem,
         path,
+        installCli,
       }),
     } satisfies ProviderInstance;
   }),

@@ -1,6 +1,7 @@
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as HttpClient from "effect/http/HttpClient";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -39,6 +40,7 @@ import { readCustomModelEntries } from "@t3tools/shared/model";
 import { resolveSelfInvocation, type SelfInvocation } from "@t3tools/shared/nodeRuntime";
 
 import { GitHubCopilotSettings } from "../settings.ts";
+import { type CopilotCliInstall, makeHostCopilotCliInstaller } from "./copilotCliInstall.ts";
 import { makeCopilotSdkClient, resolveCopilotCli } from "./copilotSdkClient.ts";
 import {
   copilotSdkCarriesSystemInstructions,
@@ -124,6 +126,8 @@ export interface GitHubCopilotAdapterV2Options {
   readonly environment: NodeJS.ProcessEnv;
   readonly fileSystem: FileSystem.FileSystem;
   readonly path: Path.Path;
+  /** Installs the default CLI when Binary path is empty. */
+  readonly installCli: CopilotCliInstall;
   readonly selfInvocation: SelfInvocation;
   readonly continuationRequests?: Parameters<typeof makeAcpAdapterV2>[0]["continuationRequests"];
   readonly nativeLogging?: Parameters<typeof makeAcpAdapterV2>[0]["nativeLogging"];
@@ -167,7 +171,7 @@ function makeFlavor(options: GitHubCopilotAdapterV2Options): AcpAdapterV2Flavor 
         const { processEnvironment, ...runtimeInput } = input;
         const env = { ...options.environment, ...processEnvironment };
         const binaryPath = options.settings.binaryPath;
-        const command = yield* resolveCopilotCli(binaryPath, env).pipe(
+        const command = yield* resolveCopilotCli(binaryPath, env, options.installCli).pipe(
           Effect.provideService(FileSystem.FileSystem, options.fileSystem),
           Effect.provideService(Path.Path, options.path),
           Effect.mapError((cause) => new AcpErrors.AcpSpawnError({ command: binaryPath, cause })),
@@ -196,6 +200,7 @@ export const makeGitHubCopilotAdapterV2 = Effect.fn("makeGitHubCopilotAdapterV2"
 
 export type GitHubCopilotAdapterV2DriverEnv =
   | ChildProcessSpawner.ChildProcessSpawner
+  | HttpClient.HttpClient
   | SecureRandom.SecureRandom
   | FileSystem.FileSystem
   | IdAllocator.IdAllocatorV2
@@ -217,12 +222,17 @@ export const GitHubCopilotAdapterV2Driver: ProviderAdapterDriver<
       const selfInvocation = yield* resolveSelfInvocation();
       const providerEventLoggers = yield* ProviderEventLoggers.ProviderEventLoggers;
       const makeNativeLogger = yield* makeAcpNativeLoggerFactory();
+      const environment = yield* mergeProviderInstanceEnvironment(
+        input.environment,
+        hostEnvironment,
+      );
       return yield* makeGitHubCopilotAdapterV2({
         instanceId: input.instanceId,
         settings: { ...input.config, enabled: input.enabled },
-        environment: yield* mergeProviderInstanceEnvironment(input.environment, hostEnvironment),
+        environment,
         fileSystem: yield* FileSystem.FileSystem,
         path: yield* Path.Path,
+        installCli: yield* makeHostCopilotCliInstaller(environment),
         selfInvocation,
         continuationRequests: yield* ProviderContinuationRequests.ProviderContinuationRequests,
         nativeLogging: (threadId) =>

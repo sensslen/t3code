@@ -16,6 +16,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+import type { CopilotCliInstall } from "./copilotCliInstall.ts";
 import {
   INVESTIGATION_TOOLS,
   copilotInvestigationDecision,
@@ -350,19 +351,20 @@ export class CopilotCliNotFoundError extends Schema.TaggedError<CopilotCliNotFou
   { binaryPath: Schema.String },
 ) {
   override get message(): string {
-    return `GitHub Copilot CLI (${this.binaryPath}) was not found. Fix Binary path in the provider settings, or clear it to use the CLI bundled with T3 Code.`;
+    return `GitHub Copilot CLI (${this.binaryPath}) was not found. Fix Binary path in the provider settings, or clear it to use the CLI T3 Code installs.`;
   }
 }
 
 /**
- * The CLI a client starts: undefined is the one bundled with the SDK, which always speaks its
+ * The CLI a client starts: by default the one T3 Code installs for the SDK, which always speaks its
  * protocol. A Binary path overrides it; the SDK only checks that file exists, so resolve PATH here.
  */
 export const resolveCopilotCli = Effect.fnUntraced(function* (
   binaryPath: string,
   env: NodeJS.ProcessEnv,
+  install: CopilotCliInstall,
 ) {
-  if (binaryPath === "") return undefined;
+  if (binaryPath === "") return yield* install;
   const resolved = yield* resolveCommandPath(binaryPath, { env });
   if (resolved === null) return yield* new CopilotCliNotFoundError({ binaryPath });
   return yield* copilotLaunchCommand(resolved);
@@ -388,23 +390,19 @@ export function resolveQuotaResetDate(input: {
 }
 
 export function makeCopilotSdkClient(input: {
-  /** Undefined runs the CLI bundled with the SDK; see `resolveCopilotCli`. */
-  readonly command: string | undefined;
+  /** The CLI to run; see `resolveCopilotCli`. */
+  readonly command: string;
   readonly args: ReadonlyArray<string>;
   readonly env: NodeJS.ProcessEnv | undefined;
 }): CopilotSdkClient {
   const client = new CopilotClient({
     mode: "coding-agent",
     runtime: RuntimeConnection.forSpawnedStdio({
-      ...(input.command === undefined ? {} : { path: input.command }),
+      path: input.command,
       // The SDK starts the runtime in its own mode; `--acp` would select the wrong protocol.
       args: input.args.filter((arg) => arg !== "--acp"),
       env: {
-        // The SDK prefers this variable to its bundled CLI; only Binary path may override that.
-        ...definedEnvironment({
-          ...input.env,
-          ...(input.command === undefined ? { COPILOT_CLI_PATH: undefined } : {}),
-        }),
+        ...definedEnvironment(input.env ?? {}),
         // Copilot drops `enableMcpApps` unless this override or its own rollout flag is on.
         COPILOT_MCP_APPS: "true",
       },

@@ -350,6 +350,14 @@ overrides:
   '@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-linux-x64-musl': '-'
   '@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-win32-arm64': '-'
   '@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-win32-x64': '-'
+  '@microsoft/copilot-sdk>@microsoft/copilot-sdk-darwin-arm64': '-'
+  '@microsoft/copilot-sdk>@microsoft/copilot-sdk-darwin-x64': '-'
+  '@microsoft/copilot-sdk>@microsoft/copilot-sdk-linux-arm64': '-'
+  '@microsoft/copilot-sdk>@microsoft/copilot-sdk-linux-x64': '-'
+  '@microsoft/copilot-sdk>@microsoft/copilot-sdk-linuxmusl-arm64': '-'
+  '@microsoft/copilot-sdk>@microsoft/copilot-sdk-linuxmusl-x64': '-'
+  '@microsoft/copilot-sdk>@microsoft/copilot-sdk-win32-arm64': '-'
+  '@microsoft/copilot-sdk>@microsoft/copilot-sdk-win32-x64': '-'
   '@clerk/backend': 3.33.0
   '@clerk/clerk-js': 6.47.0
   '@clerk/clerk-js>@base-org/account': '-'
@@ -1848,6 +1856,9 @@ importers:
       '@microsoft/copilot-sdk':
         specifier: 2.0.8
         version: 2.0.8
+      '@noble/hashes':
+        specifier: 'catalog:'
+        version: 1.8.0
       '@t3tools/contracts':
         specifier: workspace:*
         version: link:../contracts
@@ -5402,50 +5413,6 @@ packages:
   '@mermaid-js/parser@2.0.1':
     resolution: {integrity: sha512-j37dj/h6p6pots1L7pLPPNuABEEu9WP4OYg9pW1g+nYG331j0+3canE9OagtYdytYvdSAMG+2fKU5cxep6LgjA==}
     engines: {node: '>=22.12.0'}
-
-  '@microsoft/copilot-sdk-darwin-arm64@2.0.8':
-    resolution: {integrity: sha512-+F1XOGPKUPbGQDVgel9Dx1vzHMC3Y5g4XPv/qLM0Xb+WJcNTeoC/LnCvzkE26Bd2jDQwyP9LTkqFx+sXlJqEIQ==}
-    cpu: [arm64]
-    os: [darwin]
-
-  '@microsoft/copilot-sdk-darwin-x64@2.0.8':
-    resolution: {integrity: sha512-NaMdpPTEikOJ2dLnuudqyyO+ebcMztFbHRHSvhgUOfed96IF1JZXeHFSPr1QOa2FZ3eGQHAKABKy5bka5CrDlw==}
-    cpu: [x64]
-    os: [darwin]
-
-  '@microsoft/copilot-sdk-linux-arm64@2.0.8':
-    resolution: {integrity: sha512-EN5dGfNfCu2nmPyAD4Paip1F5+xLUCdv9EKqab5AL09/nnMQdhtfc5zrf0VbikCpjsO8dMjpH7MuhilWdNpTdg==}
-    cpu: [arm64]
-    os: [linux]
-    libc: [glibc]
-
-  '@microsoft/copilot-sdk-linux-x64@2.0.8':
-    resolution: {integrity: sha512-3U1x8GtDAPhioLD5EXYI2MMaC7uPB1mmlfU2MMpb9N7NqhqZkEV6a4aGFBF+yvT1oDOq8PrhfKhCAmPI+dux/g==}
-    cpu: [x64]
-    os: [linux]
-    libc: [glibc]
-
-  '@microsoft/copilot-sdk-linuxmusl-arm64@2.0.8':
-    resolution: {integrity: sha512-WHHmr1z1BXOPvgx0uUs08JYZOtiFO9HoYh7+5C/BMqSMYnUIi6H8QEfyE6tVJDROU2tWzu9MM+7WpP8t5FbmAA==}
-    cpu: [arm64]
-    os: [linux]
-    libc: [musl]
-
-  '@microsoft/copilot-sdk-linuxmusl-x64@2.0.8':
-    resolution: {integrity: sha512-HhYd53/ETKWpB0imQx9exMKCKesLhA6ESvOlEIr6UFkVrqjkA1Wh3KD5PH7T9X85s/u8WQ+tOz3wIyFXX5+MEQ==}
-    cpu: [x64]
-    os: [linux]
-    libc: [musl]
-
-  '@microsoft/copilot-sdk-win32-arm64@2.0.8':
-    resolution: {integrity: sha512-7JUEpuWVQFs3Dfb9YxktxJJD8vEwybBKc3Qts+DxpBO26K8EUGJz0hxm3A+HTJ6UygadjUOVTN2dBJWM4TEJWw==}
-    cpu: [arm64]
-    os: [win32]
-
-  '@microsoft/copilot-sdk-win32-x64@2.0.8':
-    resolution: {integrity: sha512-C9m/YBG3CqY+zB1CgtsXTJcQdY53V2yAzrxWWe2Pn2RbYqZZPCbQ3QD1tHa6s5P52sURUHGXO7YOR7XYfDWMsg==}
-    cpu: [x64]
-    os: [win32]
 
   '@microsoft/copilot-sdk@2.0.8':
     resolution: {integrity: sha512-d0ZVz0Hbtj9Q4ZLW+uIhQjrfYwrJNoXEVINXKhMzBcWm3M06qrsLFszwEokyLBvAHNUVOcNWhIG2AKCukkGP8Q==}
@@ -17890,45 +17857,12 @@ snapshots:
     dependencies:
       '@chevrotain/types': 13.2.0
 
-  '@microsoft/copilot-sdk-darwin-arm64@2.0.8':
-    optional: true
-
-  '@microsoft/copilot-sdk-darwin-x64@2.0.8':
-    optional: true
-
-  '@microsoft/copilot-sdk-linux-arm64@2.0.8':
-    optional: true
-
-  '@microsoft/copilot-sdk-linux-x64@2.0.8':
-    optional: true
-
-  '@microsoft/copilot-sdk-linuxmusl-arm64@2.0.8':
-    optional: true
-
-  '@microsoft/copilot-sdk-linuxmusl-x64@2.0.8':
-    optional: true
-
-  '@microsoft/copilot-sdk-win32-arm64@2.0.8':
-    optional: true
-
-  '@microsoft/copilot-sdk-win32-x64@2.0.8':
-    optional: true
-
   '@microsoft/copilot-sdk@2.0.8':
     dependencies:
       koffi: 3.3.8
       lossless-json: 4.3.3
       vscode-jsonrpc: 10.0.0
       zod: 4.6.7
-    optionalDependencies:
-      '@microsoft/copilot-sdk-darwin-arm64': 2.0.8
-      '@microsoft/copilot-sdk-darwin-x64': 2.0.8
-      '@microsoft/copilot-sdk-linux-arm64': 2.0.8
-      '@microsoft/copilot-sdk-linux-x64': 2.0.8
-      '@microsoft/copilot-sdk-linuxmusl-arm64': 2.0.8
-      '@microsoft/copilot-sdk-linuxmusl-x64': 2.0.8
-      '@microsoft/copilot-sdk-win32-arm64': 2.0.8
-      '@microsoft/copilot-sdk-win32-x64': 2.0.8
 
   '@modelcontextprotocol/core@2.4.0':
     dependencies:

@@ -17,6 +17,7 @@ import { makeGitHubCopilotTextGeneration } from "./textGeneration.ts";
 
 const settings = Schema.decodeSync(GitHubCopilotSettings)({ binaryPath: process.execPath });
 const decodeSettings = Schema.decodeSync(GitHubCopilotSettings);
+const INSTALLED_CLI = "/t3/tools/copilot-cli/copilot-runtime";
 const posixSettings = Schema.decodeSync(GitHubCopilotSettings)({
   binaryPath: process.execPath.replaceAll("\\", "/"),
 });
@@ -30,6 +31,7 @@ it.layer(NodeServices.layer)("GitHub Copilot text generation", (it) => {
         environment: {},
         fileSystem: yield* FileSystem.FileSystem,
         path: yield* Path.Path,
+        installCli: Effect.succeed(INSTALLED_CLI),
         makeClient: () =>
           ({
             generateText: async (input: { readonly model: string }) => {
@@ -53,9 +55,9 @@ it.layer(NodeServices.layer)("GitHub Copilot text generation", (it) => {
     }),
   );
 
-  it.effect("runs the bundled CLI unless Binary path names another", () =>
+  it.effect("runs the CLI T3 Code installs unless Binary path names another", () =>
     Effect.gen(function* () {
-      const commands: Array<string | undefined> = [];
+      const commands: Array<string> = [];
       const input = { fileSystem: yield* FileSystem.FileSystem, path: yield* Path.Path };
       const generate = (binaryPath: string) =>
         makeGitHubCopilotTextGeneration({
@@ -63,6 +65,7 @@ it.layer(NodeServices.layer)("GitHub Copilot text generation", (it) => {
           environment: {},
           fileSystem: input.fileSystem,
           path: input.path,
+          installCli: Effect.succeed(INSTALLED_CLI),
           makeClient: ({ command }) => {
             commands.push(command);
             return {
@@ -80,7 +83,7 @@ it.layer(NodeServices.layer)("GitHub Copilot text generation", (it) => {
       yield* generate("");
       const missing = yield* generate("no-such-copilot-cli").pipe(Effect.flip);
 
-      assert.deepEqual(commands, [undefined]);
+      assert.deepEqual(commands, [INSTALLED_CLI]);
       assert.include(missing.detail, "no-such-copilot-cli");
     }),
   );
@@ -93,6 +96,7 @@ it.layer(NodeServices.layer)("GitHub Copilot text generation", (it) => {
         environment: {},
         fileSystem: yield* FileSystem.FileSystem,
         path: yield* Path.Path,
+        installCli: Effect.succeed(INSTALLED_CLI),
         makeClient: () =>
           ({
             generateText: async (input: NonNullable<typeof sent>) => {
@@ -131,6 +135,7 @@ it.layer(NodeServices.layer)("GitHub Copilot text generation", (it) => {
         environment: {},
         fileSystem: yield* FileSystem.FileSystem,
         path: yield* Path.Path,
+        installCli: Effect.succeed(INSTALLED_CLI),
         makeClient: () => assert.fail("must not start the CLI"),
       });
 
@@ -164,6 +169,7 @@ it.layer(NodeServices.layer)("GitHub Copilot text generation", (it) => {
         environment: {},
         fileSystem: yield* FileSystem.FileSystem,
         path: yield* Path.Path,
+        installCli: Effect.succeed(INSTALLED_CLI),
         makeClient: () =>
           ({
             generateText: () => {
@@ -204,6 +210,7 @@ it.layer(NodeServices.layer)("GitHub Copilot text generation", (it) => {
         environment: {},
         fileSystem: yield* FileSystem.FileSystem,
         path: yield* Path.Path,
+        installCli: Effect.succeed(INSTALLED_CLI),
         makeClient: () =>
           ({
             generateText: () => {

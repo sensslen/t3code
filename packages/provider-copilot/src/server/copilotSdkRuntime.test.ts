@@ -433,7 +433,7 @@ it.effect("prefers httpMcpServers when non-empty and preserves user stdio server
   }).pipe(Effect.scoped),
 );
 
-it.effect("points an incompatible Binary path back to the bundled CLI", () =>
+it.effect("points an incompatible Binary path back to the CLI T3 Code installs", () =>
   Effect.gen(function* () {
     const fakes = makeFakes();
     fakes.failStart(new Error("protocol version mismatch: expected 3"));
