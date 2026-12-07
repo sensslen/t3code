@@ -1,17 +1,20 @@
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import type { Model } from "@microsoft/copilot-sdk";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { ProviderDriverKind } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
-import { GitHubCopilotSettings } from "../settings.ts";
-import { type CopilotCliInstall, CopilotCliInstallError } from "./copilotCliInstall.ts";
 import { resolveQuotaResetDate, type CopilotSdkClient } from "./copilotSdkClient.ts";
+import { GitHubCopilotSettings } from "../settings.ts";
 import {
   checkGitHubCopilotProviderStatus,
   gitHubCopilotAuth,
@@ -20,9 +23,6 @@ import {
   gitHubCopilotUsageLimits,
   readGitHubCopilotAccount,
 } from "./status.ts";
-
-const decodeSettings = Schema.decodeSync(GitHubCopilotSettings);
-const INSTALLED_CLI = "/t3/tools/copilot-cli/copilot-runtime";
 
 const model = (overrides: Partial<Model>) =>
   ({ id: "m", name: "M", capabilities: {}, ...overrides }) as Model;
@@ -183,7 +183,6 @@ it("reports the signed-in account", () => {
 const probeClient = (overrides: Partial<CopilotSdkClient>) =>
   ({
     start: async () => undefined,
-    version: async () => "1.0.121",
     authStatus: async () => ({ isAuthenticated: false }),
     stop: async () => undefined,
     forceStop: async () => undefined,
@@ -233,86 +232,79 @@ it.effect("force stops a CLI that will not shut down", () =>
   }),
 );
 
-it.effect("reports the installed CLI's own version, or why there is no CLI to run", () =>
-  Effect.gen(function* () {
-    const commands: Array<string> = [];
-    const check = (
-      binaryPath: string,
-      installCli: CopilotCliInstall = Effect.succeed(INSTALLED_CLI),
-    ) =>
-      checkGitHubCopilotProviderStatus(
+const decodeSettings = Schema.decodeSync(GitHubCopilotSettings);
+
+/** A Copilot CLI that only answers `--version`, which the status check runs before the SDK. */
+const fakeCopilot = Effect.fnUntraced(function* (version: string) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "fake-copilot-" });
+  if ((yield* HostProcess.Platform) === "win32") {
+    const command = path.join(directory, "copilot.cmd");
+    yield* fileSystem.writeFileString(command, `@echo GitHub Copilot CLI ${version}.\r\n`);
+    return command;
+  }
+  const command = path.join(directory, "copilot");
+  yield* fileSystem.writeFileString(command, `#!/bin/sh\necho "GitHub Copilot CLI ${version}."\n`);
+  yield* fileSystem.chmod(command, 0o755);
+  return command;
+});
+
+it.effect(
+  "refuses a CLI version the compatibility policy rates broken, and names what to update",
+  () =>
+    Effect.gen(function* () {
+      const binaryPath = yield* fakeCopilot("1.0.100");
+      let started = false;
+      const rated: Array<string> = [];
+      const result = yield* checkGitHubCopilotProviderStatus(
         decodeSettings({ enabled: true, binaryPath }),
         {},
-        installCli,
-        ({ command }) => {
-          commands.push(command);
-          return probeClient({
-            authStatus: async () => ({ isAuthenticated: true, login: "octocat" }),
-            listModels: async () => ({ models: [model({ id: "m" })] }),
-            serverCommands: async () => [],
-            getQuota: async () => ({ quotaSnapshots: {} }),
+        (driver, version) => {
+          rated.push(`${driver}@${version}`);
+          return Effect.succeed({
+            status: "broken",
+            message: null,
+            recommendedVersion: null,
+            recommendedRange: ">=1.0.113",
           });
         },
+        () => {
+          started = true;
+          return probeClient({});
+        },
       );
 
-    const installed = yield* check("");
-    const missing = yield* check("no-such-copilot-cli");
-    const offline = yield* check(
-      "",
-      Effect.fail(new CopilotCliInstallError({ detail: "Could not download the package." })),
-    );
-
-    assert.deepEqual(commands, [INSTALLED_CLI]);
-    assert.strictEqual(installed.status, "ready");
-    assert.strictEqual(installed.version, "1.0.121");
-    assert.strictEqual(missing.status, "error");
-    assert.include(missing.message, "no-such-copilot-cli");
-    assert.strictEqual(offline.installed, false);
-    assert.strictEqual(
-      offline.message,
-      "Could not install the GitHub Copilot CLI: Could not download the package.",
-    );
-  }).pipe(Effect.provide(NodeServices.layer)),
+      assert.deepEqual(rated, [`${ProviderDriverKind.make("githubCopilot")}@1.0.100`]);
+      assert.isFalse(started);
+      assert.strictEqual(result.status, "error");
+      assert.strictEqual(
+        result.message,
+        "GitHub Copilot CLI 1.0.100 does not work with this T3 Code release. Update GitHub Copilot CLI to >=1.0.113, then retry.",
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.effect("blames the CLI's startup only when it did not start", () =>
+// regression: a CLI the SDK refused was reported as an unreadable account, with no fix to try
+it.effect("says which side to update when the SDK refuses the CLI's protocol", () =>
   Effect.gen(function* () {
-    const check = (client: Partial<CopilotSdkClient>, binaryPath = "") =>
-      checkGitHubCopilotProviderStatus(
-        decodeSettings({ enabled: true, binaryPath }),
-        {},
-        Effect.succeed(INSTALLED_CLI),
-        () => probeClient(client),
-      );
-
-    const notStarted = yield* check({
-      start: async () => {
-        throw new Error("spawn EACCES");
-      },
-    });
-    // regression: an incompatible Binary path was reported as an account-read failure
-    const overrideNotStarted = yield* check(
-      {
-        start: async () => {
-          throw new Error("protocol version mismatch: expected 4");
-        },
-      },
-      process.execPath,
+    const binaryPath = yield* fakeCopilot("1.0.130");
+    const result = yield* checkGitHubCopilotProviderStatus(
+      decodeSettings({ enabled: true, binaryPath }),
+      {},
+      undefined,
+      () =>
+        probeClient({
+          start: async () => {
+            throw new Error(
+              "SDK protocol version mismatch: SDK supports versions 4-4, but server reports version 5. Please update your SDK or server to ensure compatibility.",
+            );
+          },
+        }),
     );
-    const started = yield* check({
-      authStatus: async () => ({ isAuthenticated: true }),
-      listModels: async () => {
-        throw new Error("GitHub is unavailable");
-      },
-      serverCommands: async () => [],
-      getQuota: async () => ({ quotaSnapshots: {} }),
-    });
 
-    assert.strictEqual(
-      notStarted.message,
-      "Could not start the GitHub Copilot CLI that T3 Code installed.",
-    );
-    assert.include(overrideNotStarted.message, "clear Binary path to use the CLI T3 Code installs");
-    assert.strictEqual(started.message, "Could not read your GitHub Copilot account from the CLI.");
-  }).pipe(Effect.provide(NodeServices.layer)),
+    assert.strictEqual(result.status, "error");
+    assert.strictEqual(result.version, "1.0.130");
+    assert.include(result.message, "Update T3 Code");
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

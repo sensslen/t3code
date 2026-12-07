@@ -1,19 +1,17 @@
 # GitHub Copilot
 
-T3 Code can run GitHub Copilot as its own provider. The first time it starts the provider, it
-downloads the Copilot CLI that matches its Copilot SDK (about 100 MB) into `tools/copilot-cli` in
-its home directory, so there is nothing to install. This is separate from Copilot in the [ACP Registry](./providers-acp.md),
-which keeps working as before.
+T3 Code can run GitHub Copilot as its own provider, using the Copilot CLI you already have. This is
+separate from Copilot in the [ACP Registry](./providers-acp.md), which keeps working as before.
 
 GitHub Copilot is an early-access provider, and it relies on an experimental Copilot API.
 
 ## Set it up
 
-1. Sign in to GitHub with `gh auth login`, or with `copilot login` if you have the
-   [Copilot CLI](https://github.com/github/copilot-cli).
-2. Enable **GitHub Copilot** in **Settings > Providers**.
+1. Install the [GitHub Copilot CLI](https://github.com/github/copilot-cli).
+2. Run `copilot login`.
+3. Enable **GitHub Copilot** in **Settings > Providers**.
 
-To run a Copilot CLI of your own instead, set **Binary path** in the provider's settings.
+If `copilot` is not on your `PATH`, set **Binary path** in the provider's settings.
 
 ## Steering a running turn
 
@@ -72,5 +70,12 @@ available on Windows, so choose another model for them there.
 
 ## If Copilot reports it is not compatible
 
-This only happens when **Binary path** points at a Copilot CLI that speaks a different protocol than
-T3 Code. Clear **Binary path** to use the copy T3 Code installs, which always matches it.
+T3 Code and the Copilot CLI have to speak the same protocol. The message says which one is behind:
+
+- **The Copilot CLI is too old.** Update it. **Settings > Providers** offers the update when npm
+  installed Copilot; otherwise update it the way you installed it. If you have more than one copy,
+  set **Binary path** to the newest one.
+- **The Copilot CLI is newer than T3 Code supports.** Update T3 Code.
+
+The version shown in **Settings > Providers** is the copy T3 Code runs. It can be older than the one
+`copilot --version` reports in your terminal, because the interactive CLI downloads updates for itself.

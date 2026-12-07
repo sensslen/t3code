@@ -25,6 +25,7 @@ import * as AcpErrors from "effect-acp/errors";
 import {
   ACP_MODES,
   ACP_MODE_BY_SDK_MODE,
+  copilotProtocolMismatchMessage,
   DEFAULT_ACP_MODE_ID,
   sdkModeForAcpMode,
   type CopilotSdkClient,
@@ -594,11 +595,8 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
       try {
         await client.start();
       } catch (cause) {
-        throw String(cause).includes("protocol version mismatch")
-          ? new Error(
-              "The GitHub Copilot CLI in Binary path speaks a different protocol than T3 Code. Clear Binary path in the provider settings to use the CLI T3 Code installs.",
-            )
-          : cause;
+        const mismatch = copilotProtocolMismatchMessage(cause);
+        throw mismatch === undefined ? cause : new Error(mismatch);
       }
     })();
     startPromise = pending;

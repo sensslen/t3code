@@ -1,4 +1,8 @@
-import { CustomModelSetting, makeProviderSettingsSchema, TrimmedString } from "@t3tools/contracts";
+import {
+  CustomModelSetting,
+  makeBinaryPathSetting,
+  makeProviderSettingsSchema,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -9,14 +13,11 @@ export const GitHubCopilotSettings = makeProviderSettingsSchema(
       Schema.withDecodingDefault(Effect.succeed(false)),
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
-    // Empty runs the CLI T3 Code installs for its SDK, which always speaks the SDK's protocol.
-    binaryPath: TrimmedString.pipe(
-      Schema.withDecodingDefault(Effect.succeed("")),
+    binaryPath: makeBinaryPathSetting("copilot").pipe(
       Schema.annotateKey({
         title: "Binary path",
-        description:
-          "Path to a GitHub Copilot CLI to run instead of the one T3 Code installs. Leave empty to use that one.",
-        providerSettingsForm: { placeholder: "Installed by T3 Code", clearWhenEmpty: "omit" },
+        description: "Path to the GitHub Copilot CLI binary.",
+        providerSettingsForm: { placeholder: "copilot", clearWhenEmpty: "omit" },
       }),
     ),
     customModels: Schema.Array(CustomModelSetting).pipe(

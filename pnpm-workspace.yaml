@@ -160,7 +160,7 @@ overrides:
   "@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-linux-x64-musl": "-"
   "@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-win32-arm64": "-"
   "@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-win32-x64": "-"
-  # T3 downloads the Copilot CLI on first use, so the SDK's 230 MB platform packages stay out of installs.
+  # The SDK always receives the Copilot executable T3 resolved, so its bundled runtimes are unused.
   "@microsoft/copilot-sdk>@microsoft/copilot-sdk-darwin-arm64": "-"
   "@microsoft/copilot-sdk>@microsoft/copilot-sdk-darwin-x64": "-"
   "@microsoft/copilot-sdk>@microsoft/copilot-sdk-linux-arm64": "-"

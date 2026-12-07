@@ -139,7 +139,6 @@ function makeFakes() {
       if (pingFailure !== undefined) throw pingFailure;
       if (pingHangs) await new Promise(() => undefined);
     },
-    version: async () => "1.0.121",
     authStatus: async () => ({ isAuthenticated: true }),
     getQuota: async () => ({ quotaSnapshots: {} }),
     serverCommands: async () => [],
@@ -433,16 +432,22 @@ it.effect("prefers httpMcpServers when non-empty and preserves user stdio server
   }).pipe(Effect.scoped),
 );
 
-it.effect("points an incompatible Binary path back to the CLI T3 Code installs", () =>
+it.effect("says whether the CLI or T3 Code is behind when their protocols differ", () =>
   Effect.gen(function* () {
-    const fakes = makeFakes();
-    fakes.failStart(new Error("protocol version mismatch: expected 3"));
-    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+    const start = (serverVersion: number) =>
+      Effect.gen(function* () {
+        const fakes = makeFakes();
+        fakes.failStart(
+          new Error(
+            `SDK protocol version mismatch: SDK supports versions 4-4, but server reports version ${serverVersion}. Please update your SDK or server to ensure compatibility.`,
+          ),
+        );
+        const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+        return yield* runtime.start().pipe(Effect.flip);
+      });
 
-    const failure = yield* runtime.start().pipe(Effect.flip);
-
-    assert.include(failure.message, "Clear Binary path");
-    assert.notInclude(failure.message, "set Copilot transport to ACP");
+    assert.include((yield* start(3)).message, "Update the GitHub Copilot CLI");
+    assert.include((yield* start(5)).message, "Update T3 Code");
   }).pipe(Effect.scoped),
 );
 

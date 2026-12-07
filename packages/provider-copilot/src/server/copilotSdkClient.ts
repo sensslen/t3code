@@ -11,17 +11,28 @@ import * as NodeFS from "node:fs";
 import { unknownRecord } from "@t3tools/provider-acp/server/clientPolicy";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { resolveCommandPath } from "@t3tools/shared/shell";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Schema from "effect/Schema";
 
-import type { CopilotCliInstall } from "./copilotCliInstall.ts";
 import {
   INVESTIGATION_TOOLS,
   copilotInvestigationDecision,
   copilotInvestigationToolDecision,
 } from "./investigationPolicy.ts";
+
+/**
+ * The message for a CLI the SDK refused at startup, or undefined for any other failure. The SDK
+ * accepts one protocol version, and the CLI reports its own, so the message names what to update.
+ */
+export function copilotProtocolMismatchMessage(cause: unknown): string | undefined {
+  const text = cause instanceof Error ? cause.message : String(cause);
+  if (!text.includes("protocol version mismatch")) return undefined;
+  const supported = /SDK supports versions (\d+)-(\d+)/u.exec(text);
+  const reported = /server reports version (\d+)/u.exec(text);
+  return supported !== null && reported !== null && Number(reported[1]) > Number(supported[2])
+    ? "This GitHub Copilot CLI is newer than this T3 Code release supports. Update T3 Code, or set Binary path to an older Copilot CLI."
+    : "This GitHub Copilot CLI is too old for T3 Code. Update the GitHub Copilot CLI, then retry.";
+}
 
 export const MODE_URL = "https://agentclientprotocol.com/protocol/session-modes#";
 export const SDK_MODE_BY_ACP_MODE = {
@@ -142,8 +153,6 @@ export interface CopilotSdkSession {
 export interface CopilotSdkClient {
   readonly start: () => Promise<void>;
   readonly ping: () => Promise<unknown>;
-  /** The version of the CLI this client runs, so Settings never reports a different copy. */
-  readonly version: () => Promise<string>;
   readonly authStatus: () => Promise<{
     readonly isAuthenticated: boolean;
     readonly login?: string;
@@ -340,34 +349,10 @@ export function copilotWindowsExecutable(
   );
 }
 
-const copilotLaunchCommand = Effect.fnUntraced(function* (command: string) {
+export const copilotLaunchCommand = Effect.fnUntraced(function* (command: string) {
   return (yield* HostProcess.Platform) === "win32"
     ? copilotWindowsExecutable(command, yield* HostProcess.Architecture)
     : command;
-});
-
-export class CopilotCliNotFoundError extends Schema.TaggedError<CopilotCliNotFoundError>()(
-  "CopilotCliNotFoundError",
-  { binaryPath: Schema.String },
-) {
-  override get message(): string {
-    return `GitHub Copilot CLI (${this.binaryPath}) was not found. Fix Binary path in the provider settings, or clear it to use the CLI T3 Code installs.`;
-  }
-}
-
-/**
- * The CLI a client starts: by default the one T3 Code installs for the SDK, which always speaks its
- * protocol. A Binary path overrides it; the SDK only checks that file exists, so resolve PATH here.
- */
-export const resolveCopilotCli = Effect.fnUntraced(function* (
-  binaryPath: string,
-  env: NodeJS.ProcessEnv,
-  install: CopilotCliInstall,
-) {
-  if (binaryPath === "") return yield* install;
-  const resolved = yield* resolveCommandPath(binaryPath, { env });
-  if (resolved === null) return yield* new CopilotCliNotFoundError({ binaryPath });
-  return yield* copilotLaunchCommand(resolved);
 });
 
 export function resolveQuotaResetDate(input: {
@@ -390,7 +375,6 @@ export function resolveQuotaResetDate(input: {
 }
 
 export function makeCopilotSdkClient(input: {
-  /** The CLI to run; see `resolveCopilotCli`. */
   readonly command: string;
   readonly args: ReadonlyArray<string>;
   readonly env: NodeJS.ProcessEnv | undefined;
@@ -401,17 +385,13 @@ export function makeCopilotSdkClient(input: {
       path: input.command,
       // The SDK starts the runtime in its own mode; `--acp` would select the wrong protocol.
       args: input.args.filter((arg) => arg !== "--acp"),
-      env: {
-        ...definedEnvironment(input.env ?? {}),
-        // Copilot drops `enableMcpApps` unless this override or its own rollout flag is on.
-        COPILOT_MCP_APPS: "true",
-      },
+      // Copilot drops `enableMcpApps` unless this override or its own rollout flag is on.
+      env: { ...definedEnvironment(input.env ?? {}), COPILOT_MCP_APPS: "true" },
     }),
   });
   return {
     start: () => client.start(),
     ping: () => client.ping(),
-    version: async () => (await client.getStatus()).version,
     authStatus: () => client.getAuthStatus(),
     getQuota: async () => {
       const [quota, currentAuth] = await Promise.all([

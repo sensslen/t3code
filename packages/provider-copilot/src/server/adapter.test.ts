@@ -163,7 +163,6 @@ function makeFakeSdkClient() {
   const client: CopilotSdkClient = {
     start: async () => undefined,
     ping: async () => undefined,
-    version: async () => "1.0.121",
     authStatus: async () => ({ isAuthenticated: true }),
     getQuota: async () => ({ quotaSnapshots: {} }),
     serverCommands: async () => [],
@@ -261,7 +260,6 @@ it.layer(makeTestLayer(), { excludeTestServices: true })(
             environment: {},
             fileSystem: yield* FileSystem.FileSystem,
             path: yield* Path.Path,
-            installCli: Effect.die("the fake runtime needs no CLI"),
             selfInvocation: yield* resolveSelfInvocation(),
             makeRuntime: (runtimeInput) =>
               makeCopilotSdkRuntime({
