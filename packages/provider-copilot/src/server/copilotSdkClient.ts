@@ -399,8 +399,15 @@ export function makeCopilotSdkClient(input: {
       ...(input.command === undefined ? {} : { path: input.command }),
       // The SDK starts the runtime in its own mode; `--acp` would select the wrong protocol.
       args: input.args.filter((arg) => arg !== "--acp"),
-      // Copilot drops `enableMcpApps` unless this override or its own rollout flag is on.
-      env: { ...definedEnvironment(input.env ?? {}), COPILOT_MCP_APPS: "true" },
+      env: {
+        // The SDK prefers this variable to its bundled CLI; only Binary path may override that.
+        ...definedEnvironment({
+          ...input.env,
+          ...(input.command === undefined ? { COPILOT_CLI_PATH: undefined } : {}),
+        }),
+        // Copilot drops `enableMcpApps` unless this override or its own rollout flag is on.
+        COPILOT_MCP_APPS: "true",
+      },
     }),
   });
   return {

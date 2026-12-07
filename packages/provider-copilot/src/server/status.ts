@@ -240,10 +240,19 @@ const withCopilotSdkProbe = <A>(
   );
 };
 
+class CopilotCliStartError extends Schema.TaggedError<CopilotCliStartError>()(
+  "CopilotCliStartError",
+  { cause: Schema.Defect() },
+) {}
+
+const isCopilotCliStartError = Schema.is(CopilotCliStartError);
+
 /** Reads everything without opening a session, so a status check leaves no Copilot history. */
 export const readGitHubCopilotAccount = (client: CopilotSdkClient) =>
   withCopilotSdkProbe(client, async (sdk) => {
-    await sdk.start();
+    await sdk.start().catch((cause: unknown) => {
+      throw new CopilotCliStartError({ cause });
+    });
     const [auth, version] = await Promise.all([sdk.authStatus(), sdk.version().catch(() => null)]);
     if (!auth.isAuthenticated) {
       return {
@@ -311,16 +320,17 @@ export const checkGitHubCopilotProviderStatus = Effect.fn("checkGitHubCopilotPro
       makeClient({ command, args: [], env: environment }),
     ).pipe(Effect.result);
     if (Result.isFailure(account) || Option.isNone(account.success)) {
+      const notStarted = Result.isFailure(account) && isCopilotCliStartError(account.failure.cause);
       return snapshot(settings, checkedAt, {
         installed: true,
         version: null,
         status: "error",
         auth: { status: "unknown" },
         message:
-          command === undefined
+          notStarted && command === undefined
             ? "Could not start the GitHub Copilot CLI bundled with T3 Code."
             : // The SDK cannot spawn a shim, so one with no copilot.exe found behind it fails here.
-              isWindowsShim(command)
+              notStarted && command !== undefined && isWindowsShim(command)
               ? `Could not find copilot.exe behind ${command}. Set Binary path in the provider settings to copilot.exe.`
               : "Could not read your GitHub Copilot account from the CLI.",
       });

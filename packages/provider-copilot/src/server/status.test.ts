@@ -259,3 +259,32 @@ it.effect("reports the bundled CLI's own version, or a Binary path that does not
     assert.include(missing.message, "no-such-copilot-cli");
   }).pipe(Effect.provide(NodeServices.layer)),
 );
+
+it.effect("blames the bundled CLI's startup only when it did not start", () =>
+  Effect.gen(function* () {
+    const check = (client: Partial<CopilotSdkClient>) =>
+      checkGitHubCopilotProviderStatus(decodeSettings({ enabled: true }), {}, () =>
+        probeClient(client),
+      );
+
+    const notStarted = yield* check({
+      start: async () => {
+        throw new Error("Could not resolve @microsoft/copilot-sdk-win32-x64.");
+      },
+    });
+    const started = yield* check({
+      authStatus: async () => ({ isAuthenticated: true }),
+      listModels: async () => {
+        throw new Error("GitHub is unavailable");
+      },
+      serverCommands: async () => [],
+      getQuota: async () => ({ quotaSnapshots: {} }),
+    });
+
+    assert.strictEqual(
+      notStarted.message,
+      "Could not start the GitHub Copilot CLI bundled with T3 Code.",
+    );
+    assert.strictEqual(started.message, "Could not read your GitHub Copilot account from the CLI.");
+  }).pipe(Effect.provide(NodeServices.layer)),
+);

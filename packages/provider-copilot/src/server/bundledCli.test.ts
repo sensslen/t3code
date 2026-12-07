@@ -12,7 +12,9 @@ it.live("starts the CLI bundled with the SDK when no Binary path is set", () =>
     const command = yield* resolveCopilotCli("", process.env);
     assert.isUndefined(command);
 
-    const client = makeCopilotSdkClient({ command, args: [], env: process.env });
+    // A stale override in the environment must not replace the bundled CLI.
+    const env = { ...process.env, COPILOT_CLI_PATH: "no-such-copilot-cli" };
+    const client = makeCopilotSdkClient({ command, args: [], env });
     // `start` rejects a CLI whose protocol the SDK does not support.
     const version = yield* Effect.promise(async () => {
       try {
