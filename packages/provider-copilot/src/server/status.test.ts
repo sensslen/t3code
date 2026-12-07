@@ -1,3 +1,4 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import type { Model } from "@microsoft/copilot-sdk";
 import * as Deferred from "effect/Deferred";
@@ -5,16 +6,21 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
+import { GitHubCopilotSettings } from "../settings.ts";
 import { resolveQuotaResetDate, type CopilotSdkClient } from "./copilotSdkClient.ts";
 import {
+  checkGitHubCopilotProviderStatus,
   gitHubCopilotAuth,
   gitHubCopilotModels,
   gitHubCopilotSlashCommands,
   gitHubCopilotUsageLimits,
   readGitHubCopilotAccount,
 } from "./status.ts";
+
+const decodeSettings = Schema.decodeSync(GitHubCopilotSettings);
 
 const model = (overrides: Partial<Model>) =>
   ({ id: "m", name: "M", capabilities: {}, ...overrides }) as Model;
@@ -175,6 +181,7 @@ it("reports the signed-in account", () => {
 const probeClient = (overrides: Partial<CopilotSdkClient>) =>
   ({
     start: async () => undefined,
+    version: async () => "1.0.121",
     authStatus: async () => ({ isAuthenticated: false }),
     stop: async () => undefined,
     forceStop: async () => undefined,
@@ -222,4 +229,33 @@ it.effect("force stops a CLI that will not shut down", () =>
     assert.isTrue(Option.isSome(yield* Fiber.join(probe)));
     assert.isTrue(forced);
   }),
+);
+
+it.effect("reports the bundled CLI's own version, or a Binary path that does not exist", () =>
+  Effect.gen(function* () {
+    const commands: Array<string | undefined> = [];
+    const check = (binaryPath: string) =>
+      checkGitHubCopilotProviderStatus(
+        decodeSettings({ enabled: true, binaryPath }),
+        {},
+        ({ command }) => {
+          commands.push(command);
+          return probeClient({
+            authStatus: async () => ({ isAuthenticated: true, login: "octocat" }),
+            listModels: async () => ({ models: [model({ id: "m" })] }),
+            serverCommands: async () => [],
+            getQuota: async () => ({ quotaSnapshots: {} }),
+          });
+        },
+      );
+
+    const bundled = yield* check("");
+    const missing = yield* check("no-such-copilot-cli");
+
+    assert.deepEqual(commands, [undefined]);
+    assert.strictEqual(bundled.status, "ready");
+    assert.strictEqual(bundled.version, "1.0.121");
+    assert.strictEqual(missing.status, "error");
+    assert.include(missing.message, "no-such-copilot-cli");
+  }).pipe(Effect.provide(NodeServices.layer)),
 );

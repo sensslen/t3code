@@ -37,10 +37,9 @@ import type * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { readCustomModelEntries } from "@t3tools/shared/model";
 import { resolveSelfInvocation, type SelfInvocation } from "@t3tools/shared/nodeRuntime";
-import { resolveCommandPath } from "@t3tools/shared/shell";
 
 import { GitHubCopilotSettings } from "../settings.ts";
-import { copilotLaunchCommand, makeCopilotSdkClient } from "./copilotSdkClient.ts";
+import { makeCopilotSdkClient, resolveCopilotCli } from "./copilotSdkClient.ts";
 import {
   copilotSdkCarriesSystemInstructions,
   copilotSdkClosesAssistantMessage,
@@ -167,22 +166,15 @@ function makeFlavor(options: GitHubCopilotAdapterV2Options): AcpAdapterV2Flavor 
       Effect.fnUntraced(function* (input: AcpAdapterV2RuntimeInput) {
         const { processEnvironment, ...runtimeInput } = input;
         const env = { ...options.environment, ...processEnvironment };
-        const binary = options.settings.binaryPath || "copilot";
-        // The SDK only checks that the file exists, so it never searches PATH itself.
-        const command = yield* resolveCommandPath(binary, { env }).pipe(
+        const binaryPath = options.settings.binaryPath;
+        const command = yield* resolveCopilotCli(binaryPath, env).pipe(
           Effect.provideService(FileSystem.FileSystem, options.fileSystem),
           Effect.provideService(Path.Path, options.path),
+          Effect.mapError((cause) => new AcpErrors.AcpSpawnError({ command: binaryPath, cause })),
         );
-        if (command === null) {
-          return yield* new AcpErrors.AcpSpawnError({ command: binary, cause: undefined });
-        }
         return yield* makeCopilotSdkRuntime({
           ...runtimeInput,
-          client: makeCopilotSdkClient({
-            command: yield* copilotLaunchCommand(command),
-            args: [],
-            env,
-          }),
+          client: makeCopilotSdkClient({ command, args: [], env }),
         });
       }),
   };

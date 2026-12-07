@@ -24,6 +24,7 @@ import serverPackageJson from "../apps/server/package.json" with { type: "json" 
 import {
   createStagePatchedDependencies,
   createStageWorkspaceConfig,
+  resolveCopilotRuntimeDependencies,
   resolveFffNativeDependencies,
   STAGE_INSTALL_ARGS,
 } from "./build-desktop-artifact.ts";
@@ -160,6 +161,7 @@ const stageRuntimeExternals = Effect.fn("stageRuntimeExternals")(function* (inpu
   const dependencies = {
     ...selectCliRuntimeExternalDependencies(serverDependencies),
     ...resolveFffNativeDependencies(input.platform, input.arch, fffNodeVersion),
+    ...resolveCopilotRuntimeDependencies(input.platform, input.arch),
   };
   const patchedDependencies = createStagePatchedDependencies(
     workspace.patchedDependencies ?? {},
@@ -427,6 +429,9 @@ export const signMacArchiveContents = Effect.fn("signMacArchiveContents")(functi
 
   const entitlements = path.join(input.repoRoot, "apps/server/resources/cli-entitlements.plist");
   const libraries = (yield* fs.readDirectory(input.contentDir, { recursive: true }))
+    // GitHub signs and notarizes Copilot's bundled CLI; re-signing its runtime.node alone
+    // would leave copilot-runtime loading a library from another team.
+    .filter((entry) => !entry.includes("copilot-sdk-darwin-"))
     .filter(
       (entry) =>
         entry.endsWith(".node") ||

@@ -1,17 +1,18 @@
 # GitHub Copilot
 
-T3 Code can run GitHub Copilot as its own provider, using the Copilot CLI you already have. This is
-separate from Copilot in the [ACP Registry](./providers-acp.md), which keeps working as before.
+T3 Code can run GitHub Copilot as its own provider. It ships with its own copy of the Copilot CLI, so
+there is nothing to install. This is separate from Copilot in the [ACP Registry](./providers-acp.md),
+which keeps working as before.
 
 GitHub Copilot is an early-access provider, and it relies on an experimental Copilot API.
 
 ## Set it up
 
-1. Install the [GitHub Copilot CLI](https://github.com/github/copilot-cli).
-2. Run `copilot login`.
-3. Enable **GitHub Copilot** in **Settings > Providers**.
+1. Sign in to GitHub with `gh auth login`, or with `copilot login` if you have the
+   [Copilot CLI](https://github.com/github/copilot-cli).
+2. Enable **GitHub Copilot** in **Settings > Providers**.
 
-If `copilot` is not on your `PATH`, set **Binary path** in the provider's settings.
+To run a Copilot CLI of your own instead, set **Binary path** in the provider's settings.
 
 ## Steering a running turn
 
@@ -22,6 +23,8 @@ running and answers right away, while background agents keep working.
 
 When Copilot asks to run something, type a reason in the composer to decline with feedback. Copilot
 reads the reason and carries on.
+
+Commands Copilot judges to be read-only, such as `ls` or `git status`, run without asking.
 
 ## Plans
 
@@ -68,4 +71,5 @@ available on Windows, so choose another model for them there.
 
 ## If Copilot reports it is not compatible
 
-T3 Code needs a Copilot CLI that speaks the same protocol. If it says yours does not, update Copilot.
+This only happens when **Binary path** points at a Copilot CLI that speaks a different protocol than
+T3 Code. Clear **Binary path** to use the copy that ships with T3 Code, which always matches it.

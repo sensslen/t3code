@@ -450,6 +450,17 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
   const onPermissionRequest: NonNullable<
     NonNullable<SessionOptionsBase["permissions"]>["onRequest"]
   > = (request) => {
+    // Copilot ran these unasked until CLI 1.0.119; now it asks so the host can keep doing so.
+    // Policy-managed, sandbox-escaping or file-writing commands still need a person.
+    if (
+      request.kind === "shell" &&
+      request.readOnly === true &&
+      request.managedApprovalRequired !== true &&
+      request.requestSandboxBypass !== true &&
+      request.hasWriteFileRedirection !== true
+    ) {
+      return { kind: "approve-once" };
+    }
     const handler = permissionHandler;
     if (handler === undefined) return { kind: "reject" };
     return runPromise(
@@ -585,7 +596,7 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
       } catch (cause) {
         throw String(cause).includes("protocol version mismatch")
           ? new Error(
-              "This Copilot CLI is not compatible with T3 Code's SDK transport. Update the GitHub Copilot CLI and try again.",
+              "The GitHub Copilot CLI in Binary path speaks a different protocol than T3 Code. Clear Binary path in the provider settings to use the CLI bundled with T3 Code.",
             )
           : cause;
       }

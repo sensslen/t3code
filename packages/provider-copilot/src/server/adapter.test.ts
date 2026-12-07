@@ -163,6 +163,7 @@ function makeFakeSdkClient() {
   const client: CopilotSdkClient = {
     start: async () => undefined,
     ping: async () => undefined,
+    version: async () => "1.0.121",
     authStatus: async () => ({ isAuthenticated: true }),
     getQuota: async () => ({ quotaSnapshots: {} }),
     serverCommands: async () => [],

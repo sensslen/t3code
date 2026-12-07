@@ -58,6 +58,8 @@ import {
   WindowsPrimaryNativeProbeError,
   WindowsDesktopBuildPrerequisitesMissingError,
   WindowsPackagedPayloadValidationError,
+  resolveCopilotRuntimeDependencies,
+  stageCopilotSdkPlatformPackages,
   stageCursorSdkPlatformPackages,
   WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT,
   WINDOWS_SERVER_ASAR_IGNORE_GLOBS,
@@ -74,7 +76,9 @@ import {
 } from "./update-release-package-versions.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
+import copilotPackageJson from "../packages/provider-copilot/package.json" with { type: "json" };
 
+const COPILOT_SDK_VERSION = copilotPackageJson.dependencies["@microsoft/copilot-sdk"];
 const encodeModuleUrl = Schema.encodeEffect(Schema.fromJsonString(Schema.String));
 const decodePackageVersion = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Struct({ version: Schema.String })),
@@ -727,6 +731,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         "@napi-rs/keyring": "1.3.0",
         "playwright-core": "1.60.0",
         "@ff-labs/fff-bin-darwin-arm64": "0.9.4",
+        "@microsoft/copilot-sdk-darwin-arm64": COPILOT_SDK_VERSION,
       },
     );
 
@@ -744,9 +749,60 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         "@crowecawcaw/xa11y": "0.13.0",
         "@ff-labs/fff-bin-linux-x64-gnu": "0.9.4",
         "@ff-labs/fff-bin-linux-x64-musl": "0.9.4",
+        "@microsoft/copilot-sdk-linux-x64": COPILOT_SDK_VERSION,
       },
     );
   });
+
+  it("stages the Copilot CLI the inlined SDK spawns, for every architecture the build ships", () => {
+    assert.deepStrictEqual(resolveCopilotRuntimeDependencies("mac", "universal"), {
+      "@microsoft/copilot-sdk-darwin-arm64": COPILOT_SDK_VERSION,
+      "@microsoft/copilot-sdk-darwin-x64": COPILOT_SDK_VERSION,
+    });
+    assert.deepStrictEqual(resolveCopilotRuntimeDependencies("win", "arm64"), {
+      "@microsoft/copilot-sdk-win32-arm64": COPILOT_SDK_VERSION,
+    });
+  });
+
+  it.effect("ships the Copilot CLI outside asar so the SDK can spawn it", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-copilot-runtime-" });
+        const nodeModules = path.join(root, "node_modules");
+        const destination = path.join(root, "resources/node_modules/@microsoft");
+        const files = [
+          "copilot-sdk-win32-x64/prebuilds/win32-x64/copilot-runtime.exe",
+          "copilot-sdk-win32-x64/package.json",
+          "copilot-sdk/package.json",
+        ];
+        for (const file of files) {
+          const source = path.join(nodeModules, "@microsoft", file);
+          yield* fs.makeDirectory(path.dirname(source), { recursive: true });
+          yield* fs.writeFileString(source, "fixture");
+        }
+
+        yield* stageCopilotSdkPlatformPackages(nodeModules, destination);
+
+        assert.deepStrictEqual(yield* fs.readDirectory(destination), ["copilot-sdk-win32-x64"]);
+        const runtime = "copilot-sdk-win32-x64/prebuilds/win32-x64/copilot-runtime.exe";
+        assert.equal(yield* fs.readFileString(path.join(destination, runtime)), "fixture");
+        const packagedPath = `node_modules/@microsoft/${runtime}`;
+        assert.isTrue(
+          DESKTOP_FILE_EXCLUSIONS.some((glob) => NodePath.matchesGlob(packagedPath, glob.slice(1))),
+        );
+        assert.isTrue(
+          WINDOWS_SERVER_ASAR_IGNORE_GLOBS.some((glob) => NodePath.matchesGlob(packagedPath, glob)),
+        );
+        assert.isFalse(
+          DESKTOP_FILE_EXCLUSIONS.some((glob) =>
+            NodePath.matchesGlob("node_modules/@microsoft/copilot-sdk/package.json", glob.slice(1)),
+          ),
+        );
+      }),
+    ),
+  );
 
   it.effect("ships Cursor platform assets outside asar for spawning and native loading", () =>
     Effect.scoped(

@@ -35,7 +35,7 @@ import { gitHubCopilotUsageReader } from "./usage.ts";
 
 const DRIVER_KIND = ProviderDriverKind.make("githubCopilot");
 const decodeSettings = Schema.decodeSync(GitHubCopilotSettings);
-// The Copilot CLI updates itself, so T3 offers no one-click update.
+// The Copilot CLI ships inside T3 Code and updates with it, so there is no separate update.
 const MAINTENANCE = makeManualOnlyProviderMaintenanceCapabilities({
   provider: DRIVER_KIND,
   packageName: null,

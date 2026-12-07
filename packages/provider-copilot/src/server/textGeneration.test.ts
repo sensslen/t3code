@@ -16,6 +16,7 @@ import type { CopilotSdkClient } from "./copilotSdkClient.ts";
 import { makeGitHubCopilotTextGeneration } from "./textGeneration.ts";
 
 const settings = Schema.decodeSync(GitHubCopilotSettings)({ binaryPath: process.execPath });
+const decodeSettings = Schema.decodeSync(GitHubCopilotSettings);
 const posixSettings = Schema.decodeSync(GitHubCopilotSettings)({
   binaryPath: process.execPath.replaceAll("\\", "/"),
 });
@@ -49,6 +50,38 @@ it.layer(NodeServices.layer)("GitHub Copilot text generation", (it) => {
 
       assert.strictEqual(result.title, "Fix the login flow");
       assert.strictEqual(model, "claude-haiku-4.5");
+    }),
+  );
+
+  it.effect("runs the bundled CLI unless Binary path names another", () =>
+    Effect.gen(function* () {
+      const commands: Array<string | undefined> = [];
+      const input = { fileSystem: yield* FileSystem.FileSystem, path: yield* Path.Path };
+      const generate = (binaryPath: string) =>
+        makeGitHubCopilotTextGeneration({
+          settings: decodeSettings({ binaryPath }),
+          environment: {},
+          fileSystem: input.fileSystem,
+          path: input.path,
+          makeClient: ({ command }) => {
+            commands.push(command);
+            return {
+              generateText: async () => '{"title":"Fix the login flow"}',
+            } as unknown as CopilotSdkClient;
+          },
+        }).generateThreadTitle({
+          cwd: "/repo",
+          message: "the login is broken",
+          modelSelection: {
+            instanceId: ProviderInstanceId.make("githubCopilot"),
+            model: "claude-haiku-4.5",
+          },
+        });
+      yield* generate("");
+      const missing = yield* generate("no-such-copilot-cli").pipe(Effect.flip);
+
+      assert.deepEqual(commands, [undefined]);
+      assert.include(missing.detail, "no-such-copilot-cli");
     }),
   );
 

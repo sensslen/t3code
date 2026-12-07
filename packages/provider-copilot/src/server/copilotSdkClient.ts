@@ -11,8 +11,10 @@ import * as NodeFS from "node:fs";
 import { unknownRecord } from "@t3tools/provider-acp/server/clientPolicy";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { resolveCommandPath } from "@t3tools/shared/shell";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 
 import {
   INVESTIGATION_TOOLS,
@@ -139,6 +141,8 @@ export interface CopilotSdkSession {
 export interface CopilotSdkClient {
   readonly start: () => Promise<void>;
   readonly ping: () => Promise<unknown>;
+  /** The version of the CLI this client runs, so Settings never reports a different copy. */
+  readonly version: () => Promise<string>;
   readonly authStatus: () => Promise<{
     readonly isAuthenticated: boolean;
     readonly login?: string;
@@ -335,10 +339,33 @@ export function copilotWindowsExecutable(
   );
 }
 
-export const copilotLaunchCommand = Effect.fnUntraced(function* (command: string) {
+const copilotLaunchCommand = Effect.fnUntraced(function* (command: string) {
   return (yield* HostProcess.Platform) === "win32"
     ? copilotWindowsExecutable(command, yield* HostProcess.Architecture)
     : command;
+});
+
+export class CopilotCliNotFoundError extends Schema.TaggedError<CopilotCliNotFoundError>()(
+  "CopilotCliNotFoundError",
+  { binaryPath: Schema.String },
+) {
+  override get message(): string {
+    return `GitHub Copilot CLI (${this.binaryPath}) was not found. Fix Binary path in the provider settings, or clear it to use the CLI bundled with T3 Code.`;
+  }
+}
+
+/**
+ * The CLI a client starts: undefined is the one bundled with the SDK, which always speaks its
+ * protocol. A Binary path overrides it; the SDK only checks that file exists, so resolve PATH here.
+ */
+export const resolveCopilotCli = Effect.fnUntraced(function* (
+  binaryPath: string,
+  env: NodeJS.ProcessEnv,
+) {
+  if (binaryPath === "") return undefined;
+  const resolved = yield* resolveCommandPath(binaryPath, { env });
+  if (resolved === null) return yield* new CopilotCliNotFoundError({ binaryPath });
+  return yield* copilotLaunchCommand(resolved);
 });
 
 export function resolveQuotaResetDate(input: {
@@ -361,14 +388,15 @@ export function resolveQuotaResetDate(input: {
 }
 
 export function makeCopilotSdkClient(input: {
-  readonly command: string;
+  /** Undefined runs the CLI bundled with the SDK; see `resolveCopilotCli`. */
+  readonly command: string | undefined;
   readonly args: ReadonlyArray<string>;
   readonly env: NodeJS.ProcessEnv | undefined;
 }): CopilotSdkClient {
   const client = new CopilotClient({
     mode: "coding-agent",
     runtime: RuntimeConnection.forSpawnedStdio({
-      path: input.command,
+      ...(input.command === undefined ? {} : { path: input.command }),
       // The SDK starts the runtime in its own mode; `--acp` would select the wrong protocol.
       args: input.args.filter((arg) => arg !== "--acp"),
       // Copilot drops `enableMcpApps` unless this override or its own rollout flag is on.
@@ -378,6 +406,7 @@ export function makeCopilotSdkClient(input: {
   return {
     start: () => client.start(),
     ping: () => client.ping(),
+    version: async () => (await client.getStatus()).version,
     authStatus: () => client.getAuthStatus(),
     getQuota: async () => {
       const [quota, currentAuth] = await Promise.all([

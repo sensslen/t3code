@@ -23,6 +23,7 @@ import rootPackageJson from "../package.json" with { type: "json" };
 import desktopPackageJson from "../apps/desktop/package.json" with { type: "json" };
 import gnomeCaptureBundle from "../apps/desktop/gnome-extension/bundle.json" with { type: "json" };
 import serverPackageJson from "../apps/server/package.json" with { type: "json" };
+import copilotPackageJson from "../packages/provider-copilot/package.json" with { type: "json" };
 
 import {
   ReleasePackageManifestError,
@@ -989,6 +990,10 @@ export const DESKTOP_FILE_EXCLUSIONS = [
   "!**/node_modules/@cursor/sdk-*/**/*",
   "!apps/desktop/prod-resources/cursor-sdk",
   "!apps/desktop/prod-resources/cursor-sdk/**/*",
+  // Copilot's bundled CLI is spawned, so it needs real paths outside ASAR too.
+  "!**/node_modules/@microsoft/copilot-sdk-*/**/*",
+  "!apps/desktop/prod-resources/copilot-sdk",
+  "!apps/desktop/prod-resources/copilot-sdk/**/*",
   // The installed Claude CLI is supplied explicitly; exclude optional bundled executables, retaining SDK JavaScript.
   "!**/node_modules/@anthropic-ai/claude-agent-sdk-*/**/*",
   "!**/*.map",
@@ -1043,6 +1048,8 @@ export const WINDOWS_SERVER_ASAR_UNPACK_GLOBS = [
 export const WINDOWS_SERVER_ASAR_IGNORE_GLOBS = [
   "**/node_modules/@cursor/sdk-*",
   "**/node_modules/@cursor/sdk-*/**",
+  "**/node_modules/@microsoft/copilot-sdk-*",
+  "**/node_modules/@microsoft/copilot-sdk-*/**",
   "**/node_modules/@anthropic-ai/claude-agent-sdk-*",
   "**/node_modules/@anthropic-ai/claude-agent-sdk-*/**",
   "**/node_modules/.bin",
@@ -1097,6 +1104,10 @@ export const DESKTOP_EXTRA_RESOURCES = [
   {
     from: "apps/desktop/prod-resources/cursor-sdk",
     to: "node_modules/@cursor",
+  },
+  {
+    from: "apps/desktop/prod-resources/copilot-sdk",
+    to: "node_modules/@microsoft",
   },
   {
     from: "apps/desktop/prod-resources/resource-monitor",
@@ -1436,6 +1447,22 @@ export function resolveFffNativeDependencies(
   );
 }
 
+/**
+ * The CLI that `@microsoft/copilot-sdk` runs when no Binary path is set. The SDK is inlined, so
+ * its optional platform package has to be staged by name. Linux ships the glibc build only.
+ */
+export function resolveCopilotRuntimeDependencies(
+  platform: typeof BuildPlatform.Type,
+  arch: typeof BuildArch.Type,
+): Record<string, string> {
+  const version = copilotPackageJson.dependencies["@microsoft/copilot-sdk"];
+  const architectures = arch === "universal" ? (["arm64", "x64"] as const) : [arch];
+  const os = platform === "mac" ? "darwin" : platform === "win" ? "win32" : "linux";
+  return Object.fromEntries(
+    architectures.map((architecture) => [`@microsoft/copilot-sdk-${os}-${architecture}`, version]),
+  );
+}
+
 // macOS and Linux share one app.asar; stage the union of both bundles' external dependencies.
 export function resolveMergedStageDependencies(input: {
   readonly platform: "mac" | "linux";
@@ -1448,8 +1475,25 @@ export function resolveMergedStageDependencies(input: {
     ...selectCliRuntimeExternalDependencies(input.serverDependencies),
     ...input.desktopDependencies,
     ...resolveFffNativeDependencies(input.platform, input.arch, input.fffNodeVersion),
+    ...resolveCopilotRuntimeDependencies(input.platform, input.arch),
   };
 }
+
+/** Copilot's SDK, like Cursor's, falls through the archive to this real resources tree. */
+export const stageCopilotSdkPlatformPackages = Effect.fn("stageCopilotSdkPlatformPackages")(
+  function* (nodeModulesDir: string, destination: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    yield* fs.makeDirectory(destination, { recursive: true });
+    const scopeDirectory = path.join(nodeModulesDir, "@microsoft");
+    if (!(yield* fs.exists(scopeDirectory))) return;
+    for (const name of yield* fs.readDirectory(scopeDirectory)) {
+      if (!name.startsWith("copilot-sdk-")) continue;
+      const source = yield* fs.realPath(path.join(scopeDirectory, name));
+      yield* fs.copy(source, path.join(destination, name));
+    }
+  },
+);
 
 /** Cursor's helper lookup falls through the archive to this real resources tree. */
 export const stageCursorSdkPlatformPackages = Effect.fn("stageCursorSdkPlatformPackages")(
@@ -3176,6 +3220,7 @@ export const stageWindowsServerSidecar = Effect.fn("stageWindowsServerSidecar")(
   const sidecarDependencies = {
     ...input.runtimeExternalDependencies,
     ...resolveFffNativeDependencies("win", input.arch, input.fffNodeVersion),
+    ...resolveCopilotRuntimeDependencies("win", input.arch),
   };
   const sidecarPatchedDependencies = createStagePatchedDependencies(
     input.patchedDependencies,
@@ -4062,6 +4107,13 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
       "node_modules",
     ),
     path.join(stageProdResourcesDir, "cursor-sdk"),
+  );
+  yield* stageCopilotSdkPlatformPackages(
+    path.join(
+      options.platform === "win" ? path.join(stageRoot, "server") : stageAppDir,
+      "node_modules",
+    ),
+    path.join(stageProdResourcesDir, "copilot-sdk"),
   );
   if (
     options.wslRuntime !== undefined &&
