@@ -4,6 +4,7 @@ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { cliArchiveTarCommand } from "@t3tools/shared/cliRelease";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Base64 from "effect/encoding/Base64";
 import * as FileSystem from "effect/FileSystem";
@@ -98,6 +99,9 @@ function isSafeEntry(entry: string): boolean {
   );
 }
 
+const stagingPrefix = (pkg: CopilotCliPackage) =>
+  `.${COPILOT_CLI_PACKAGE_VERSION}-${pkg.platform}-`;
+
 export interface CopilotCliInstallerInput {
   /** The directory that holds one subdirectory per installed CLI. */
   readonly installDir: string;
@@ -116,6 +120,7 @@ export const makeCopilotCliInstaller = Effect.fnUntraced(function* (
   const path = yield* Path.Path;
   const httpClient = yield* HttpClient.HttpClient;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const random = yield* SecureRandom.SecureRandom;
   const hostPlatform = yield* HostProcess.Platform;
   const hostArch = yield* HostProcess.Architecture;
   const platform =
@@ -129,7 +134,15 @@ export const makeCopilotCliInstaller = Effect.fnUntraced(function* (
     isCopilotCliInstallError(cause) ? cause : new CopilotCliInstallError({ detail, cause });
 
   const runTar = Effect.fnUntraced(function* (args: ReadonlyArray<string>) {
-    const child = yield* spawner.spawn(ChildProcess.make(tar, args));
+    const child = yield* spawner.spawn(ChildProcess.make(tar, args)).pipe(
+      Effect.mapError(
+        (cause) =>
+          new CopilotCliInstallError({
+            detail: `Could not run ${tar} to unpack the download. Install tar, then restart T3 Code.`,
+            cause,
+          }),
+      ),
+    );
     const [stdout, stderr, exitCode] = yield* Effect.all(
       [
         collectUint8StreamText({ stream: child.stdout, maxBytes: MAX_LISTING_BYTES }),
@@ -150,9 +163,10 @@ export const makeCopilotCliInstaller = Effect.fnUntraced(function* (
     return stdout.text;
   }, Effect.scoped);
 
-  const acquireLock = Effect.fnUntraced(function* (lockPath: string) {
+  // The token tells this process's lock apart from one another process took over meanwhile.
+  const acquireLock = Effect.fnUntraced(function* (lockPath: string, token: string) {
     while (true) {
-      const acquired = yield* fileSystem.writeFileString(lockPath, "", { flag: "wx" }).pipe(
+      const acquired = yield* fileSystem.writeFileString(lockPath, token, { flag: "wx" }).pipe(
         Effect.as(true),
         Effect.catchIf(
           (error) => error.reason._tag === "AlreadyExists",
@@ -166,12 +180,25 @@ export const makeCopilotCliInstaller = Effect.fnUntraced(function* (
         (info) => info.mtime,
       );
       if (Option.isSome(mtime) && now - mtime.value.getTime() > LOCK_STALE_MS) {
-        yield* fileSystem.remove(lockPath, { force: true });
+        yield* releaseLock(
+          lockPath,
+          yield* fileSystem.readFileString(lockPath).pipe(Effect.option),
+        );
         continue;
       }
       yield* Effect.sleep(LOCK_RETRY_DELAY);
     }
   });
+
+  const releaseLock = (lockPath: string, token: Option.Option<string>) =>
+    fileSystem.readFileString(lockPath).pipe(
+      Effect.flatMap((current) =>
+        Option.contains(token, current)
+          ? fileSystem.remove(lockPath, { force: true })
+          : Effect.void,
+      ),
+      Effect.ignore,
+    );
 
   const download = Effect.fnUntraced(function* (
     pkg: CopilotCliPackage,
@@ -180,7 +207,7 @@ export const makeCopilotCliInstaller = Effect.fnUntraced(function* (
   ) {
     const temporaryRoot = yield* fileSystem.makeTempDirectoryScoped({
       directory: input.installDir,
-      prefix: `.${pkg.platform}-`,
+      prefix: stagingPrefix(pkg),
     });
     const archivePath = path.join(temporaryRoot, "package.tgz");
     const response = yield* httpClient
@@ -216,9 +243,19 @@ export const makeCopilotCliInstaller = Effect.fnUntraced(function* (
       .split(/\r?\n/u)
       .map((entry) => entry.trim())
       .filter((entry) => entry.length > 0);
-    if (!entries.every(isSafeEntry)) {
+    // Verbose lines start with the entry type; a link could point outside the install.
+    const types = (yield* runTar(["-tvzf", archivePath]))
+      .split(/\r?\n/u)
+      .filter((line) => line.trim().length > 0)
+      .map((line) => line.trimStart()[0]);
+    if (!entries.every(isSafeEntry) || types.length !== entries.length) {
       return yield* new CopilotCliInstallError({
         detail: `${pkg.url} contains a file outside its package.`,
+      });
+    }
+    if (!types.every((type) => type === "-" || type === "d")) {
+      return yield* new CopilotCliInstallError({
+        detail: `${pkg.url} contains a link or special file.`,
       });
     }
     const extractionRoot = path.join(temporaryRoot, "extracted");
@@ -235,9 +272,32 @@ export const makeCopilotCliInstaller = Effect.fnUntraced(function* (
         detail: `${relativeExecutable} in ${pkg.url} is not a file.`,
       });
     }
+    // Never replace a complete install: a process that took over a stale lock may have published one.
+    if (yield* fileSystem.exists(executable)) return;
     yield* fileSystem.remove(installRoot, { recursive: true, force: true });
-    yield* fileSystem.rename(staged, installRoot);
+    yield* fileSystem
+      .rename(staged, installRoot)
+      .pipe(
+        Effect.catch((cause) =>
+          fileSystem
+            .exists(executable)
+            .pipe(Effect.flatMap((published) => (published ? Effect.void : Effect.fail(cause)))),
+        ),
+      );
   }, Effect.scoped);
+
+  // A crash leaves its staging directory behind; under the lock no other install is using one.
+  const removeAbandonedStaging = Effect.fnUntraced(function* (pkg: CopilotCliPackage) {
+    const prefix = stagingPrefix(pkg);
+    for (const name of yield* fileSystem.readDirectory(input.installDir)) {
+      if (name.startsWith(prefix)) {
+        yield* fileSystem.remove(path.join(input.installDir, name), {
+          recursive: true,
+          force: true,
+        });
+      }
+    }
+  });
 
   return Effect.gen(function* () {
     if (target === undefined) {
@@ -258,10 +318,12 @@ export const makeCopilotCliInstaller = Effect.fnUntraced(function* (
 
     yield* fileSystem.makeDirectory(input.installDir, { recursive: true });
     const lockPath = `${installRoot}.lock`;
-    yield* acquireLock(lockPath);
+    const token = yield* random.uuidV4();
+    yield* acquireLock(lockPath, token);
     yield* Effect.gen(function* () {
       // Another process may have finished the install while this one waited for the lock.
       if (yield* fileSystem.exists(executable)) return;
+      yield* removeAbandonedStaging(target).pipe(Effect.ignore);
       yield* download(target, installRoot, executable).pipe(
         Effect.timeoutOrElse({
           duration: DOWNLOAD_TIMEOUT,
@@ -271,7 +333,7 @@ export const makeCopilotCliInstaller = Effect.fnUntraced(function* (
             ),
         }),
       );
-    }).pipe(Effect.ensuring(fileSystem.remove(lockPath, { force: true }).pipe(Effect.ignore)));
+    }).pipe(Effect.ensuring(releaseLock(lockPath, Option.some(token))));
     return executable;
   }).pipe(Effect.mapError(fail("The download could not be saved.")));
 });

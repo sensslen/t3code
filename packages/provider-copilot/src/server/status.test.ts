@@ -275,11 +275,11 @@ it.effect("reports the installed CLI's own version, or why there is no CLI to ru
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
-it.effect("blames the installed CLI's startup only when it did not start", () =>
+it.effect("blames the CLI's startup only when it did not start", () =>
   Effect.gen(function* () {
-    const check = (client: Partial<CopilotSdkClient>) =>
+    const check = (client: Partial<CopilotSdkClient>, binaryPath = "") =>
       checkGitHubCopilotProviderStatus(
-        decodeSettings({ enabled: true }),
+        decodeSettings({ enabled: true, binaryPath }),
         {},
         Effect.succeed(INSTALLED_CLI),
         () => probeClient(client),
@@ -290,6 +290,15 @@ it.effect("blames the installed CLI's startup only when it did not start", () =>
         throw new Error("spawn EACCES");
       },
     });
+    // regression: an incompatible Binary path was reported as an account-read failure
+    const overrideNotStarted = yield* check(
+      {
+        start: async () => {
+          throw new Error("protocol version mismatch: expected 4");
+        },
+      },
+      process.execPath,
+    );
     const started = yield* check({
       authStatus: async () => ({ isAuthenticated: true }),
       listModels: async () => {
@@ -303,6 +312,7 @@ it.effect("blames the installed CLI's startup only when it did not start", () =>
       notStarted.message,
       "Could not start the GitHub Copilot CLI that T3 Code installed.",
     );
+    assert.include(overrideNotStarted.message, "clear Binary path to use the CLI T3 Code installs");
     assert.strictEqual(started.message, "Could not read your GitHub Copilot account from the CLI.");
   }).pipe(Effect.provide(NodeServices.layer)),
 );

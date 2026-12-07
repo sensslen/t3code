@@ -4,6 +4,7 @@ import { sha512 } from "@noble/hashes/sha2";
 import { knownProviderFailureMessage } from "@t3tools/provider-core/server/failure";
 import { cliArchiveTarCommand } from "@t3tools/shared/cliRelease";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Base64 from "effect/encoding/Base64";
 import * as FileSystem from "effect/FileSystem";
@@ -81,7 +82,10 @@ it.effect("downloads the CLI into its own directory once, and runs it from there
     assert.strictEqual(downloads.count, 1);
     // Only the finished install remains: no lock and no staging directory.
     assert.deepEqual(yield* fileSystem.readDirectory(installDir), ["2.0.8-linux-x64"]);
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(Layer.mergeAll(NodeServices.layer, SecureRandom.layerWebCrypto)),
+  ),
 );
 
 it.effect("installs nothing from a download that fails its checksum or leaves its package", () =>
@@ -103,7 +107,70 @@ it.effect("installs nothing from a download that fails its checksum or leaves it
     assert.include(tampered.message, "does not match its published checksum");
     assert.include(escaping.message, "contains a file outside its package");
     assert.deepEqual(yield* fileSystem.readDirectory(installDir), []);
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(Layer.mergeAll(NodeServices.layer, SecureRandom.layerWebCrypto)),
+  ),
+);
+
+it.live("recovers from a crashed install, and keeps an install another process published", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const installDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "copilot-cli-" });
+    // The crashed install left its lock and its staging directory.
+    const lockPath = path.join(installDir, "2.0.8-linux-x64.lock");
+    yield* fileSystem.writeFileString(lockPath, "crashed");
+    yield* fileSystem.utimes(lockPath, 0, 0);
+    yield* fileSystem.makeDirectory(
+      path.join(installDir, ".2.0.8-linux-x64-crashed", "extracted"),
+      {
+        recursive: true,
+      },
+    );
+    const bytes = yield* makeArchive();
+    const install = yield* makeCopilotCliInstaller({
+      installDir,
+      package: packageFor(bytes),
+      environment: process.env,
+    }).pipe(Effect.provide(serve(bytes, { count: 0 })));
+
+    const executable = yield* install;
+    yield* fileSystem.writeFileString(executable, "published by another process");
+    yield* install;
+
+    assert.deepEqual(yield* fileSystem.readDirectory(installDir), ["2.0.8-linux-x64"]);
+    assert.strictEqual(
+      yield* fileSystem.readFileString(executable),
+      "published by another process",
+    );
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(Layer.mergeAll(NodeServices.layer, SecureRandom.layerWebCrypto)),
+  ),
+);
+
+it.effect("says to install tar when there is none to unpack the download", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const installDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "copilot-cli-" });
+    const bytes = yield* makeArchive();
+    const failure = yield* makeCopilotCliInstaller({
+      installDir,
+      package: packageFor(bytes),
+      environment: { SystemRoot: "Z:\\no-such-windows" },
+    }).pipe(
+      Effect.flatten,
+      Effect.provide(serve(bytes, { count: 0 })),
+      Effect.provideService(HostProcess.Platform, "win32"),
+      Effect.flip,
+    );
+
+    assert.include(failure.message, "Install tar, then restart T3 Code.");
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(Layer.mergeAll(NodeServices.layer, SecureRandom.layerWebCrypto)),
+  ),
 );
 
 it("picks the platform package the SDK would load", () => {
@@ -130,5 +197,5 @@ it.effect("runs the CLI in Binary path instead, and says so when it is missing",
     // The adapter wraps it in a spawn error; the thread still shows what to fix.
     const spawn = new AcpErrors.AcpSpawnError({ command: "no-such-copilot-cli", cause: missing });
     assert.strictEqual(knownProviderFailureMessage({ cause: spawn }), missing.message);
-  }).pipe(Effect.provide(NodeServices.layer)),
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, SecureRandom.layerWebCrypto))),
 );

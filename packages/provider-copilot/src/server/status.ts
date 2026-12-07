@@ -336,7 +336,9 @@ export const checkGitHubCopilotProviderStatus = Effect.fn("checkGitHubCopilotPro
             : // The SDK cannot spawn a shim, so one with no copilot.exe found behind it fails here.
               notStarted && isWindowsShim(command)
               ? `Could not find copilot.exe behind ${command}. Set Binary path in the provider settings to copilot.exe.`
-              : "Could not read your GitHub Copilot account from the CLI.",
+              : notStarted
+                ? `Could not start the GitHub Copilot CLI in Binary path (${command}). If it speaks a different protocol than T3 Code, clear Binary path to use the CLI T3 Code installs.`
+                : "Could not read your GitHub Copilot account from the CLI.",
       });
     }
     const { auth, version, models, commands, quota } = account.success.value;
