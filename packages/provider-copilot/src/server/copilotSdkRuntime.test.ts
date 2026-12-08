@@ -5,7 +5,7 @@ import type {
   PermissionRequest,
   SessionEvent,
 } from "@microsoft/copilot-sdk";
-import { assert, it } from "@effect/vitest";
+import { assert, it, vi } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -806,6 +806,94 @@ it("limits only an investigation to read-only tools behind the hook", async () =
   assert.isUndefined(configs[0]?.hooks);
   assert.deepEqual(configs[1]?.tools?.availableTools, ["view", "grep", "glob", "bash"]);
   assert.isDefined(configs[1]?.hooks?.handlers?.onPreToolUse);
+});
+
+it("answers background text on a utility model and falls back to the chosen model", async () => {
+  const asked: Array<string | undefined> = [];
+  const replies: Record<string, string | Error> = { free: "from free", m: "from m" };
+  const client = {
+    start: async () => undefined,
+    createSession: async (config: Parameters<CopilotClient["createSession"]>[0]) => {
+      asked.push(config.model);
+      return {
+        sessionId: "text",
+        sendAndWait: async () => {
+          const reply = replies[config.model ?? ""];
+          if (reply instanceof Error) throw reply;
+          return { data: { content: reply } };
+        },
+        disconnect: async () => undefined,
+      } as unknown as CopilotSession;
+    },
+    deleteSession: async () => undefined,
+    stop: async () => [],
+  };
+  const input = { cwd: "/repo", model: "m", prompt: "p", timeoutMs: 1 };
+  const catalog = (models: ReadonlyArray<Partial<Model>>) => ({
+    list: async () => ({ models }) as CopilotSdkModelCatalog,
+    accept: async (reply: string) => reply !== "unusable",
+  });
+  const utilityModels = catalog([
+    { id: "paid" },
+    { id: "blocked", utility: true, policy: { state: "disabled", terms: "" } },
+    { id: "free", utility: true },
+  ]);
+
+  assert.strictEqual(await generateCopilotText(client, input, utilityModels), "from free");
+  replies.free = new Error("rate limited");
+  assert.strictEqual(await generateCopilotText(client, input, utilityModels), "from m");
+  replies.free = " ";
+  assert.strictEqual(await generateCopilotText(client, input, utilityModels), "from m");
+  assert.strictEqual(await generateCopilotText(client, input, catalog([{ id: "paid" }])), "from m");
+  const unavailable = {
+    ...utilityModels,
+    list: async () => {
+      throw new Error("models unavailable");
+    },
+  };
+  assert.strictEqual(await generateCopilotText(client, input, unavailable), "from m");
+  replies.free = "unusable";
+  assert.strictEqual(await generateCopilotText(client, input, utilityModels), "from m");
+  assert.deepEqual(asked, ["free", "free", "m", "free", "m", "m", "m", "free", "m"]);
+});
+
+it("asks the chosen model when the utility model catalog never answers", async () => {
+  vi.useFakeTimers();
+  try {
+    const asked: Array<string | undefined> = [];
+    const client = {
+      start: async () => undefined,
+      createSession: async (config: Parameters<CopilotClient["createSession"]>[0]) => {
+        asked.push(config.model);
+        return {
+          sessionId: "text",
+          sendAndWait: async () => ({ data: { content: `from ${config.model}` } }),
+          disconnect: async () => undefined,
+        } as unknown as CopilotSession;
+      },
+      deleteSession: async () => undefined,
+      stop: async () => [],
+    };
+    let reply: string | undefined;
+    void generateCopilotText(
+      client,
+      { cwd: "/repo", model: "m", prompt: "p", timeoutMs: 180_000 },
+      {
+        list: () => new Promise<CopilotSdkModelCatalog>(() => undefined),
+        accept: async () => true,
+      },
+    ).then((text) => {
+      reply = text;
+    });
+
+    // The utility stage, catalog lookup included, gets no more than its 30 s.
+    await vi.advanceTimersByTimeAsync(30_000);
+
+    assert.deepEqual(asked, ["m"]);
+    assert.strictEqual(reply, "from m");
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("stops the client when a text generation session cannot start", async () => {

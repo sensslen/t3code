@@ -8,14 +8,22 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
+import type { CopilotClient } from "@microsoft/copilot-sdk";
 
 import { GitHubCopilotSettings } from "../settings.ts";
-import type { CopilotSdkClient } from "./copilotSdkClient.ts";
+import {
+  generateCopilotText,
+  type CopilotSdkClient,
+  type CopilotSdkModelCatalog,
+} from "./copilotSdkClient.ts";
 import { makeGitHubCopilotTextGeneration } from "./textGeneration.ts";
 
-const settings = Schema.decodeSync(GitHubCopilotSettings)({ binaryPath: process.execPath });
+const decodeSettings = Schema.decodeSync(GitHubCopilotSettings);
+const settings = decodeSettings({ binaryPath: process.execPath });
+const freeTitleSettings = decodeSettings({ binaryPath: process.execPath, freeThreadTitles: true });
 const posixSettings = Schema.decodeSync(GitHubCopilotSettings)({
   binaryPath: process.execPath.replaceAll("\\", "/"),
 });
@@ -24,15 +32,20 @@ it.layer(NodeServices.layer)("GitHub Copilot text generation", (it) => {
   it.effect("reads the model's JSON reply and sends the selected model", () =>
     Effect.gen(function* () {
       let model: string | undefined;
+      let utility: ((reply: string) => Promise<boolean>) | undefined;
       const generation = makeGitHubCopilotTextGeneration({
-        settings,
+        settings: freeTitleSettings,
         environment: {},
         fileSystem: yield* FileSystem.FileSystem,
         path: yield* Path.Path,
         makeClient: () =>
           ({
-            generateText: async (input: { readonly model: string }) => {
+            generateText: async (input: {
+              readonly model: string;
+              readonly utility?: (reply: string) => Promise<boolean>;
+            }) => {
               model = input.model;
+              utility = input.utility;
               return 'Here you go: {"title":"Fix the login flow"}';
             },
           }) as unknown as CopilotSdkClient,
@@ -49,12 +62,16 @@ it.layer(NodeServices.layer)("GitHub Copilot text generation", (it) => {
 
       assert.strictEqual(result.title, "Fix the login flow");
       assert.strictEqual(model, "claude-haiku-4.5");
+      assert.isTrue(yield* Effect.promise(() => utility!('{"title":"Fix it"}')));
+      assert.isFalse(yield* Effect.promise(() => utility!("Sure, here is a title: Fix it")));
     }),
   );
 
   it.effect("gives a review guide read access and the investigation time limit", () =>
     Effect.gen(function* () {
-      let sent: { readonly investigate?: boolean; readonly timeoutMs: number } | undefined;
+      let sent:
+        | { readonly investigate?: boolean; readonly utility?: unknown; readonly timeoutMs: number }
+        | undefined;
       const generation = makeGitHubCopilotTextGeneration({
         settings: posixSettings,
         environment: {},
@@ -87,6 +104,7 @@ it.layer(NodeServices.layer)("GitHub Copilot text generation", (it) => {
         .pipe(Effect.ignore, Effect.provideService(HostProcess.Platform, "darwin"));
 
       assert.isTrue(sent?.investigate);
+      assert.isUndefined(sent?.utility);
       assert.strictEqual(sent?.timeoutMs, 900_000);
     }),
   );
@@ -159,6 +177,131 @@ it.layer(NodeServices.layer)("GitHub Copilot text generation", (it) => {
       const failure = yield* Fiber.join(title);
       assert.include(failure.detail, "did not respond");
       assert.isTrue(forced);
+    }),
+  );
+
+  it.effect("asks a free model for titles only when the setting is on, for the set time", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const sentWith = (extra: { freeThreadTitles?: boolean; freeThreadTitleTimeout?: string }) =>
+        Effect.gen(function* () {
+          let sent: { readonly utility?: unknown; readonly utilityTimeoutMs?: number } | undefined;
+          yield* makeGitHubCopilotTextGeneration({
+            settings: decodeSettings({ binaryPath: process.execPath, ...extra }),
+            environment: {},
+            fileSystem,
+            path,
+            makeClient: () =>
+              ({
+                generateText: async (input: typeof sent) => {
+                  sent = input;
+                  return '{"title":"Fix it"}';
+                },
+              }) as unknown as CopilotSdkClient,
+          }).generateThreadTitle({
+            cwd: "/repo",
+            message: "the login is broken",
+            modelSelection: {
+              instanceId: ProviderInstanceId.make("githubCopilot"),
+              model: "claude-haiku-4.5",
+            },
+          });
+          return sent;
+        });
+
+      const off = yield* sentWith({});
+      assert.isUndefined(off?.utility);
+      assert.isUndefined(off?.utilityTimeoutMs);
+      assert.strictEqual((yield* sentWith({ freeThreadTitles: true }))?.utilityTimeoutMs, 30_000);
+      assert.strictEqual(
+        (yield* sentWith({ freeThreadTitles: true, freeThreadTitleTimeout: "5" }))
+          ?.utilityTimeoutMs,
+        5_000,
+      );
+    }),
+  );
+
+  it.effect("keeps the chosen model's full reply time when a title's utility model times out", () =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<() => void>();
+      const utilityAsked = yield* Deferred.make<(cause: Error) => void>();
+      const chosenAsked = yield* Deferred.make<(reply: string) => void>();
+      const asked: Array<{ readonly model: string | undefined; readonly timeoutMs: number }> = [];
+      const client = {
+        start: () =>
+          new Promise<void>((resolve) => Deferred.doneUnsafe(started, Exit.succeed(resolve))),
+        createSession: async (config: Parameters<CopilotClient["createSession"]>[0]) => ({
+          sessionId: "title",
+          sendAndWait: (_prompt: string, timeoutMs: number) => {
+            asked.push({ model: config.model, timeoutMs });
+            return new Promise((resolve, reject) =>
+              config.model === "free"
+                ? Deferred.doneUnsafe(utilityAsked, Exit.succeed(reject))
+                : Deferred.doneUnsafe(
+                    chosenAsked,
+                    Exit.succeed((reply: string) => resolve({ data: { content: reply } })),
+                  ),
+            );
+          },
+          disconnect: async () => undefined,
+        }),
+        deleteSession: async () => undefined,
+        stop: async () => [],
+      } as unknown as Parameters<typeof generateCopilotText>[0];
+      const generation = makeGitHubCopilotTextGeneration({
+        settings: freeTitleSettings,
+        environment: {},
+        fileSystem: yield* FileSystem.FileSystem,
+        path: yield* Path.Path,
+        makeClient: () =>
+          ({
+            generateText: ({ utility, ...input }) =>
+              generateCopilotText(
+                client,
+                input,
+                utility === undefined
+                  ? undefined
+                  : {
+                      list: async () =>
+                        ({ models: [{ id: "free", utility: true }] }) as CopilotSdkModelCatalog,
+                      accept: utility,
+                    },
+              ),
+            forceStop: async () => undefined,
+          }) as Pick<CopilotSdkClient, "generateText" | "forceStop"> as CopilotSdkClient,
+      });
+
+      const title = yield* generation
+        .generateThreadTitle({
+          cwd: "/repo",
+          message: "the login is broken",
+          modelSelection: {
+            instanceId: ProviderInstanceId.make("githubCopilot"),
+            model: "claude-haiku-4.5",
+          },
+        })
+        .pipe(Effect.result, Effect.forkChild);
+      // The CLI takes 10 s to start, inside the 30 s startup allowance.
+      const finishStart = yield* Deferred.await(started);
+      yield* TestClock.adjust("10 seconds");
+      finishStart();
+      // The free model hangs until the SDK's 30 s reply timeout.
+      const failUtility = yield* Deferred.await(utilityAsked);
+      yield* TestClock.adjust("30 seconds");
+      failUtility(new Error("Timeout after 30000ms waiting for session.idle"));
+      // The chosen model answers after 171 s, inside its own 180 s reply timeout.
+      const answer = yield* Deferred.await(chosenAsked);
+      yield* TestClock.adjust("171 seconds");
+      answer('{"title":"Fix the login flow"}');
+
+      const result = yield* Fiber.join(title);
+      assert.deepEqual(asked, [
+        { model: "free", timeoutMs: 30_000 },
+        { model: "claude-haiku-4.5", timeoutMs: 180_000 },
+      ]);
+      if (Result.isFailure(result)) assert.fail(result.failure.detail);
+      assert.strictEqual(result.success.title, "Fix the login flow");
     }),
   );
 
