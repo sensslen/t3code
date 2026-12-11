@@ -341,7 +341,7 @@ const USER_REQUEST_ENVELOPE =
   /^(<t3_code_instructions>[\s\S]*?<\/t3_code_instructions>\s*<user_request>\r?\n)([\s\S]*?)(\r?\n<\/user_request>(?:\r?\n\r?\n<runtime_info>[\s\S]*)?)$/;
 const RUNTIME_INFO_SUFFIX = /\r?\n\r?\n<runtime_info>[\s\S]*$/;
 const SKILL_MENTION_TOKEN =
-  /(^|\s)\p{Sc}(?![0-9][0-9_]*(?:[kKmMbBtT]|[eE][0-9]+)?(?:\s|$))(?=[a-zA-Z0-9:_-]*[a-zA-Z])([a-zA-Z0-9][a-zA-Z0-9:_-]*)(?=\s|$)/u;
+  /(?:^|\s)\p{Sc}(?![0-9][0-9_]*(?:[kKmMbBtT]|[eE][0-9]+)?(?:\s|$))(?=[a-zA-Z0-9:_-]*[a-zA-Z])([a-zA-Z0-9][a-zA-Z0-9:_-]*)(?=\s|$)/gu;
 
 /** Splits T3's instruction envelope and trailing runtime info from the user's own prompt text. */
 export function splitT3PromptEnvelope(prompt: string): {
@@ -736,8 +736,14 @@ export function copilotSlashCommand(prompt: string) {
   return match === null ? undefined : { name: match[1]!, input: match[2] };
 }
 
-export function hasCopilotSkillMentionToken(prompt: string): boolean {
-  return SKILL_MENTION_TOKEN.test(withoutT3Instructions(prompt));
+export function copilotSkillMentionTokens(prompt: string): ReadonlyArray<string> {
+  const text = withoutT3Instructions(prompt);
+  const tokens = new Set<string>();
+  for (const match of text.matchAll(SKILL_MENTION_TOKEN)) {
+    const token = match[1];
+    if (token !== undefined) tokens.add(token);
+  }
+  return [...tokens];
 }
 
 export function copilotSkillMentionCommand(

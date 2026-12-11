@@ -952,44 +952,73 @@ it.effect(
     }).pipe(Effect.scoped),
 );
 
-it.effect("reloads session skills on miss and on /skills reload", () =>
-  Effect.gen(function* () {
-    const fakes = makeFakes();
-    fakes.setCommands([{ name: "usage", description: "Show usage", kind: "builtin" }]);
-    fakes.onReloadSkills(() => {
+it.effect(
+  "reloads session skills on mixed miss, caches unknown tokens, and surfaces reload errors",
+  () =>
+    Effect.gen(function* () {
+      const fakes = makeFakes();
       fakes.setCommands([
         { name: "usage", description: "Show usage", kind: "builtin" },
-        { name: "fresh-skill", description: "Added later", kind: "skill" },
+        { name: "known-skill", description: "Already loaded", kind: "skill" },
       ]);
-    });
-    fakes.setCommandResult({
-      kind: "agent-prompt",
-      prompt: '<skill-context name="fresh-skill">fresh</skill-context>',
-      displayPrompt: "/fresh-skill",
-    });
-    const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
-    yield* runtime.start();
+      let failReload = false;
+      fakes.onReloadSkills(() => {
+        if (failReload) throw new Error("disk error");
+        fakes.setCommands([
+          { name: "usage", description: "Show usage", kind: "builtin" },
+          { name: "known-skill", description: "Already loaded", kind: "skill" },
+          { name: "fresh-skill", description: "Added later", kind: "skill" },
+        ]);
+      });
+      fakes.setCommandResult({
+        kind: "agent-prompt",
+        prompt: '<skill-context name="skill">expanded</skill-context>',
+        displayPrompt: "/skill",
+      });
+      const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+      const chunks: Array<string> = [];
+      yield* runtime.handleSessionUpdate((notification) =>
+        Effect.sync(() => {
+          if (
+            notification.update.sessionUpdate === "agent_message_chunk" &&
+            notification.update.content.type === "text"
+          ) {
+            chunks.push(notification.update.content.text);
+          }
+        }),
+      );
+      yield* runtime.start();
 
-    const reloaded = yield* runtime.prompt({
-      prompt: [{ type: "text", text: "/skills reload" }],
-    });
-    assert.strictEqual(reloaded.stopReason, "end_turn");
+      const mixed = yield* runtime
+        .prompt({
+          prompt: [{ type: "text", text: "Use $known-skill then $fresh-skill and $HOME" }],
+        })
+        .pipe(Effect.forkChild);
+      yield* Effect.yieldNow;
+      fakes.emit(event("session.idle"));
+      yield* Fiber.join(mixed);
 
-    const prompt = yield* runtime
-      .prompt({
-        prompt: [{ type: "text", text: "$fresh-skill now" }],
-      })
-      .pipe(Effect.forkChild);
-    yield* Effect.yieldNow;
-    fakes.emit(event("session.idle"));
-    yield* Fiber.join(prompt);
+      // Repeating an unknown token ($HOME) does not trigger another reload.
+      const cachedMiss = yield* runtime
+        .prompt({
+          prompt: [{ type: "text", text: "Check $HOME again" }],
+        })
+        .pipe(Effect.forkChild);
+      yield* Effect.yieldNow;
+      fakes.emit(event("session.idle"));
+      yield* Fiber.join(cachedMiss);
 
-    assert.deepEqual(fakes.calls, [
-      "reloadSkills",
-      "invoke:fresh-skill:now",
-      'send:<skill-context name="fresh-skill">fresh</skill-context>',
-    ]);
-  }).pipe(Effect.scoped),
+      failReload = true;
+      const failedReload = yield* runtime.prompt({
+        prompt: [{ type: "text", text: "/skills reload" }],
+      });
+      assert.strictEqual(failedReload.stopReason, "end_turn");
+      assert.include(chunks.at(-1) ?? "", "Failed to reload skills");
+
+      assert.strictEqual(fakes.calls.filter((call) => call === "reloadSkills").length, 2);
+      assert.include(fakes.calls, "invoke:known-skill:");
+      assert.include(fakes.calls, "invoke:fresh-skill:");
+    }).pipe(Effect.scoped),
 );
 
 it("limits only an investigation to read-only tools behind the hook", async () => {

@@ -50,11 +50,11 @@ import {
   copilotSdkMcpServers,
   copilotSdkPrompt,
   copilotSkillMentionCommand,
+  copilotSkillMentionTokens,
   copilotSkillSessionRoots,
   copilotSlashCommand,
   copilotContextTiers,
   currentAutoTier,
-  hasCopilotSkillMentionToken,
   makeCopilotSdkEventTranslator,
   makeInitializeResult,
   splitT3PromptEnvelope,
@@ -247,6 +247,7 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
   let mainAgentBusy = false;
   let unsubscribe: (() => void) | undefined;
   let commands: ReadonlyArray<CopilotSdkCommand> = [];
+  const missedSkillTokens = new Set<string>();
   let promptUsage:
     | { inputTokens: number; outputTokens: number; cachedReadTokens: number }
     | undefined;
@@ -310,6 +311,7 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     const active = session;
     if (active === undefined) return;
     commands = yield* sdk("session/commands", () => active.commands());
+    missedSkillTokens.clear();
     yield* emit(active.sessionId, {
       sessionUpdate: "available_commands_update",
       availableCommands: commands
@@ -774,27 +776,41 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
   });
 
   const reloadSessionSkills = Effect.fnUntraced(function* (active: CopilotSdkSession) {
-    if (active.reloadSkills !== undefined) {
-      yield* sdk("skills/reload", () => active.reloadSkills!()).pipe(Effect.ignore);
-    }
-    yield* refreshCommands.pipe(Effect.ignore);
+    missedSkillTokens.clear();
+    const diagnostics =
+      active.reloadSkills === undefined
+        ? undefined
+        : yield* sdk("skills/reload", () => active.reloadSkills!());
+    yield* refreshCommands;
+    return diagnostics;
   });
 
   const expandSkillMentions = Effect.fnUntraced(function* (
     active: CopilotSdkSession,
     promptText: string,
   ) {
-    let mention = copilotSkillMentionCommand(
+    const tokens = copilotSkillMentionTokens(promptText);
+    const knownSkillNames = () =>
+      new Set(
+        commands
+          .filter((command) => command.kind === "skill")
+          .map((command) => command.name.toLowerCase()),
+      );
+    let known = knownSkillNames();
+    const uncachedMisses = tokens.filter(
+      (token) => !known.has(token.toLowerCase()) && !missedSkillTokens.has(token.toLowerCase()),
+    );
+    if (uncachedMisses.length > 0) {
+      yield* reloadSessionSkills(active).pipe(Effect.ignore);
+      known = knownSkillNames();
+      for (const token of uncachedMisses) {
+        if (!known.has(token.toLowerCase())) missedSkillTokens.add(token.toLowerCase());
+      }
+    }
+    const mention = copilotSkillMentionCommand(
       promptText,
       commands.filter((command) => command.kind === "skill"),
     );
-    if (mention === undefined && hasCopilotSkillMentionToken(promptText)) {
-      yield* reloadSessionSkills(active);
-      mention = copilotSkillMentionCommand(
-        promptText,
-        commands.filter((command) => command.kind === "skill"),
-      );
-    }
     if (mention === undefined) return promptText;
     const { before, userText, after } = splitT3PromptEnvelope(promptText);
     if (mention.kind === "leading") {
@@ -956,10 +972,27 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
       (slash.name === "reload-skills" ||
         (slash.name === "skills" && slash.input?.trim().toLowerCase() === "reload"))
     ) {
-      yield* reloadSessionSkills(active);
+      const reloadResult = yield* reloadSessionSkills(active).pipe(
+        Effect.map((diagnostics) => {
+          const errors = diagnostics?.errors ?? [];
+          const warnings = diagnostics?.warnings ?? [];
+          if (errors.length > 0) {
+            return `Reloaded skills with errors:\n${errors.map((e) => `- ${e}`).join("\n")}`;
+          }
+          if (warnings.length > 0) {
+            return `Reloaded skills with warnings:\n${warnings.map((w) => `- ${w}`).join("\n")}`;
+          }
+          return "Reloaded skills.";
+        }),
+        Effect.catch((error) =>
+          Effect.logWarning("Failed to reload Copilot skills", { error }).pipe(
+            Effect.as(`Failed to reload skills: ${error.message}`),
+          ),
+        ),
+      );
       yield* emit(active.sessionId, {
         sessionUpdate: "agent_message_chunk",
-        content: { type: "text", text: "Reloaded skills." },
+        content: { type: "text", text: reloadResult },
       }).pipe(Effect.ignore);
       if (promptOptions?.dispatched !== undefined) {
         yield* Deferred.succeed(promptOptions.dispatched, undefined);
