@@ -801,10 +801,15 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
       (token) => !known.has(token.toLowerCase()) && !missedSkillTokens.has(token.toLowerCase()),
     );
     if (uncachedMisses.length > 0) {
-      yield* reloadSessionSkills(active).pipe(Effect.ignore);
-      known = knownSkillNames();
-      for (const token of uncachedMisses) {
-        if (!known.has(token.toLowerCase())) missedSkillTokens.add(token.toLowerCase());
+      const reloaded = yield* reloadSessionSkills(active).pipe(
+        Effect.as(true),
+        Effect.orElseSucceed(() => false),
+      );
+      if (reloaded) {
+        known = knownSkillNames();
+        for (const token of uncachedMisses) {
+          if (!known.has(token.toLowerCase())) missedSkillTokens.add(token.toLowerCase());
+        }
       }
     }
     const mention = copilotSkillMentionCommand(
@@ -976,13 +981,15 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
         Effect.map((diagnostics) => {
           const errors = diagnostics?.errors ?? [];
           const warnings = diagnostics?.warnings ?? [];
+          if (errors.length === 0 && warnings.length === 0) return "Reloaded skills.";
+          const sections: Array<string> = [];
           if (errors.length > 0) {
-            return `Reloaded skills with errors:\n${errors.map((e) => `- ${e}`).join("\n")}`;
+            sections.push(`Errors:\n${errors.map((e) => `- ${e}`).join("\n")}`);
           }
           if (warnings.length > 0) {
-            return `Reloaded skills with warnings:\n${warnings.map((w) => `- ${w}`).join("\n")}`;
+            sections.push(`Warnings:\n${warnings.map((w) => `- ${w}`).join("\n")}`);
           }
-          return "Reloaded skills.";
+          return `Reloaded skills with diagnostics:\n${sections.join("\n")}`;
         }),
         Effect.catch((error) =>
           Effect.logWarning("Failed to reload Copilot skills", { error }).pipe(
