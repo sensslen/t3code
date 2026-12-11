@@ -212,7 +212,7 @@ export function gitHubCopilotSlashCommands(
   return [
     COMPACT_SLASH_COMMAND,
     ...commands
-      .filter((command) => command.name !== COMPACT_SLASH_COMMAND.name)
+      .filter((command) => command.kind !== "skill" && command.name !== COMPACT_SLASH_COMMAND.name)
       .map((command) => ({
         name: command.name,
         description: command.description,
@@ -358,7 +358,12 @@ export const readGitHubCopilotAccount = (client: CopilotSdkClient) =>
     const [models, commands, skills, quota] = await Promise.all([
       sdk.listModels(),
       sdk.serverCommands(),
-      sdk.discoverSkills().catch(() => [] as ReadonlyArray<CopilotSdkSkill>),
+      sdk
+        .discoverSkills()
+        .then((listed) =>
+          listed.filter((skill) => skill.source !== "project" && skill.source !== "inherited"),
+        )
+        .catch(() => [] as ReadonlyArray<CopilotSdkSkill>),
       sdk.getQuota().catch(() => undefined),
     ]);
     return { auth, models, commands, skills, quota };

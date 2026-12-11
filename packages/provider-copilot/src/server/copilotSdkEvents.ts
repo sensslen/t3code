@@ -16,6 +16,7 @@ import {
   type CopilotSdkAutoTier,
   type CopilotSdkCommandResult,
   type CopilotSdkModelCatalog,
+  type CopilotSdkSkill,
 } from "./copilotSdkClient.ts";
 
 export const COPILOT_META_KEY = "github.com/copilot";
@@ -336,18 +337,67 @@ export function makeCopilotSdkEventTranslator() {
 }
 
 const T3_INSTRUCTIONS_PREFIX = /^<t3_code_instructions>[\s\S]*?<\/t3_code_instructions>\s*/;
+const USER_REQUEST_ENVELOPE =
+  /^(<t3_code_instructions>[\s\S]*?<\/t3_code_instructions>\s*<user_request>\r?\n)([\s\S]*?)(\r?\n<\/user_request>(?:\r?\n\r?\n<runtime_info>[\s\S]*)?)$/;
+const RUNTIME_INFO_SUFFIX = /\r?\n\r?\n<runtime_info>[\s\S]*$/;
+const SKILL_MENTION_TOKEN =
+  /(^|\s)\p{Sc}(?![0-9][0-9_]*(?:[kKmMbBtT]|[eE][0-9]+)?(?:\s|$))(?=[a-zA-Z0-9:_-]*[a-zA-Z])([a-zA-Z0-9][a-zA-Z0-9:_-]*)(?=\s|$)/u;
 
-export function splitT3Instructions(prompt: string): {
-  readonly prefix: string;
-  readonly text: string;
+/** Splits T3's instruction envelope and trailing runtime info from the user's own prompt text. */
+export function splitT3PromptEnvelope(prompt: string): {
+  readonly before: string;
+  readonly userText: string;
+  readonly after: string;
 } {
-  const match = T3_INSTRUCTIONS_PREFIX.exec(prompt);
-  return match === null
-    ? { prefix: "", text: prompt }
-    : { prefix: match[0], text: prompt.slice(match[0].length) };
+  const wrapped = USER_REQUEST_ENVELOPE.exec(prompt);
+  if (wrapped !== null) {
+    return { before: wrapped[1]!, userText: wrapped[2]!, after: wrapped[3]! };
+  }
+  const prefixMatch = T3_INSTRUCTIONS_PREFIX.exec(prompt);
+  const before = prefixMatch === null ? "" : prefixMatch[0];
+  const withoutPrefix = prompt.slice(before.length);
+  const suffixMatch = RUNTIME_INFO_SUFFIX.exec(withoutPrefix);
+  const after = suffixMatch === null ? "" : suffixMatch[0];
+  const userText = withoutPrefix.slice(0, withoutPrefix.length - after.length);
+  return { before, userText, after };
 }
 
-const withoutT3Instructions = (prompt: string) => splitT3Instructions(prompt).text;
+const withoutT3Instructions = (prompt: string) => splitT3PromptEnvelope(prompt).userText;
+
+function parentDirectory(filePath: string): string | undefined {
+  const trimmed = filePath.replace(/[\\/]+$/, "");
+  const index = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+  if (index <= 0) return undefined;
+  return trimmed.slice(0, index);
+}
+
+/** Extracts explicit skill and plugin root directories so sessions load skills without broad config discovery. */
+export function copilotSkillSessionRoots(skills: ReadonlyArray<CopilotSdkSkill>): {
+  readonly skillDirectories: ReadonlyArray<string>;
+  readonly pluginDirectories: ReadonlyArray<string>;
+} {
+  const skillDirs = new Set<string>();
+  const pluginDirs = new Set<string>();
+  for (const skill of skills) {
+    const filePath = skill.path?.trim();
+    if (!filePath || skill.source === "builtin") continue;
+    const skillDir = parentDirectory(filePath);
+    const skillsRoot = skillDir === undefined ? undefined : parentDirectory(skillDir);
+    if (skillsRoot === undefined) continue;
+    if (skill.source === "plugin" && /[\\/]skills$/i.test(skillsRoot)) {
+      const pluginRoot = parentDirectory(skillsRoot);
+      if (pluginRoot !== undefined) {
+        pluginDirs.add(pluginRoot);
+        continue;
+      }
+    }
+    skillDirs.add(skillsRoot);
+  }
+  return {
+    skillDirectories: [...skillDirs],
+    pluginDirectories: [...pluginDirs],
+  };
+}
 
 /** History leaves out streaming deltas, so a replay renders each complete message instead. */
 export function copilotSdkHistoryMessage(event: SessionEvent): AcpSchema.SessionUpdate | undefined {
@@ -686,6 +736,10 @@ export function copilotSlashCommand(prompt: string) {
   return match === null ? undefined : { name: match[1]!, input: match[2] };
 }
 
+export function hasCopilotSkillMentionToken(prompt: string): boolean {
+  return SKILL_MENTION_TOKEN.test(withoutT3Instructions(prompt));
+}
+
 export function copilotSkillMentionCommand(
   prompt: string,
   skills: ReadonlyArray<{ readonly name: string }>,
@@ -697,17 +751,18 @@ export function copilotSkillMentionCommand(
   const text = withoutT3Instructions(prompt);
   const matches = [...matchInlineSkills(text, skills)];
   if (matches.length === 0) return undefined;
-  if (matches.length === 1 && text.slice(0, matches[0]!.start).trim() === "") {
+  const uniqueNames = [...new Set(matches.map((match) => match.skill.name))];
+  if (uniqueNames.length === 1 && text.slice(0, matches[0]!.start).trim() === "") {
     const rest = text.slice(matches[0]!.end).trim();
     return {
       kind: "leading",
-      name: matches[0]!.skill.name,
+      name: uniqueNames[0]!,
       input: rest.length > 0 ? rest : undefined,
     };
   }
   return {
     kind: "inline",
-    names: [...new Set(matches.map((match) => match.skill.name))],
+    names: uniqueNames,
   };
 }
 

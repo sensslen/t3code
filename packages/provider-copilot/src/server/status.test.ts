@@ -459,3 +459,42 @@ it.effect("discovers workspace skills for a cwd through the Copilot SDK client",
     ]);
   }).pipe(Effect.provide(NodeServices.layer)),
 );
+
+it.effect("excludes project and inherited skills from account-level skill discovery", () =>
+  Effect.gen(function* () {
+    const account = yield* readGitHubCopilotAccount(
+      probeClient({
+        authStatus: async () => ({ isAuthenticated: true, login: "octocat" }),
+        listModels: async () => ({ models: [] }),
+        getQuota: async () => ({ quotaSnapshots: {} }),
+        serverCommands: async () => [],
+        discoverSkills: async () => [
+          {
+            name: "server-cwd-skill",
+            description: "Leaked from server cwd",
+            source: "project",
+            userInvocable: true,
+            enabled: true,
+            path: "/server/.agents/skills/server-cwd-skill/SKILL.md",
+          },
+          {
+            name: "personal-skill",
+            description: "Global skill",
+            source: "personal-copilot",
+            userInvocable: true,
+            enabled: true,
+            path: "/home/.copilot/skills/personal-skill/SKILL.md",
+          },
+        ],
+      }),
+    );
+
+    assert.isTrue(Option.isSome(account));
+    if (Option.isSome(account)) {
+      assert.deepEqual(
+        account.value.skills.map((skill) => skill.name),
+        ["personal-skill"],
+      );
+    }
+  }),
+);

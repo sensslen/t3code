@@ -197,14 +197,17 @@ export const GitHubCopilotDriver: ProviderDriver<
       snapshotForCwd: (cwd) =>
         !effectiveConfig.enabled
           ? snapshot.getSnapshot
-          : Effect.all([
-              snapshot.getSnapshot,
-              probeGitHubCopilotSkills(effectiveConfig, cwd, processEnv).pipe(
-                Effect.provideService(FileSystem.FileSystem, fileSystem),
-                Effect.provideService(Path.Path, path),
+          : snapshot.getSnapshot.pipe(
+              Effect.filterOrElse(
+                (machineSnapshot) =>
+                  !machineSnapshot.installed || machineSnapshot.auth.status !== "authenticated",
+                (machineSnapshot) =>
+                  probeGitHubCopilotSkills(effectiveConfig, cwd, processEnv).pipe(
+                    Effect.provideService(FileSystem.FileSystem, fileSystem),
+                    Effect.provideService(Path.Path, path),
+                    Effect.map((skills) => ({ ...machineSnapshot, skills })),
+                  ),
               ),
-            ]).pipe(
-              Effect.map(([machineSnapshot, skills]) => ({ ...machineSnapshot, skills })),
               Effect.mapError(
                 (cause) =>
                   new ProviderDriverError({
