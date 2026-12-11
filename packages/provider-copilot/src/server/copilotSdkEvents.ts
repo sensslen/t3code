@@ -9,6 +9,7 @@ import * as Schema from "effect/Schema";
 import type * as AcpSchema from "effect-acp/compat";
 
 import { unknownRecord } from "@t3tools/provider-acp/server/clientPolicy";
+import { matchInlineSkills } from "@t3tools/shared/inlineSkills";
 
 import {
   ACP_MODES,
@@ -334,8 +335,19 @@ export function makeCopilotSdkEventTranslator() {
   };
 }
 
-const withoutT3Instructions = (prompt: string) =>
-  prompt.replace(/^<t3_code_instructions>[\s\S]*?<\/t3_code_instructions>\s*/, "");
+const T3_INSTRUCTIONS_PREFIX = /^<t3_code_instructions>[\s\S]*?<\/t3_code_instructions>\s*/;
+
+export function splitT3Instructions(prompt: string): {
+  readonly prefix: string;
+  readonly text: string;
+} {
+  const match = T3_INSTRUCTIONS_PREFIX.exec(prompt);
+  return match === null
+    ? { prefix: "", text: prompt }
+    : { prefix: match[0], text: prompt.slice(match[0].length) };
+}
+
+const withoutT3Instructions = (prompt: string) => splitT3Instructions(prompt).text;
 
 /** History leaves out streaming deltas, so a replay renders each complete message instead. */
 export function copilotSdkHistoryMessage(event: SessionEvent): AcpSchema.SessionUpdate | undefined {
@@ -670,8 +682,33 @@ export function copilotSdkPrompt(prompt: ReadonlyArray<AcpSchema.ContentBlock>) 
 /** T3 prepends its instructions to a session's first prompt; a command is what follows them. */
 export function copilotSlashCommand(prompt: string) {
   const text = withoutT3Instructions(prompt);
-  const match = /^\/([\w-]+)(?:\s+([\s\S]*\S))?\s*$/.exec(text);
+  const match = /^\/([\w:-]+)(?:\s+([\s\S]*\S))?\s*$/.exec(text);
   return match === null ? undefined : { name: match[1]!, input: match[2] };
+}
+
+export function copilotSkillMentionCommand(
+  prompt: string,
+  skills: ReadonlyArray<{ readonly name: string }>,
+):
+  | { readonly kind: "leading"; readonly name: string; readonly input: string | undefined }
+  | { readonly kind: "inline"; readonly names: ReadonlyArray<string> }
+  | undefined {
+  if (skills.length === 0) return undefined;
+  const text = withoutT3Instructions(prompt);
+  const matches = [...matchInlineSkills(text, skills)];
+  if (matches.length === 0) return undefined;
+  if (matches.length === 1 && text.slice(0, matches[0]!.start).trim() === "") {
+    const rest = text.slice(matches[0]!.end).trim();
+    return {
+      kind: "leading",
+      name: matches[0]!.skill.name,
+      input: rest.length > 0 ? rest : undefined,
+    };
+  }
+  return {
+    kind: "inline",
+    names: [...new Set(matches.map((match) => match.skill.name))],
+  };
 }
 
 export function copilotCommandResultText(result: CopilotSdkCommandResult): string | undefined {

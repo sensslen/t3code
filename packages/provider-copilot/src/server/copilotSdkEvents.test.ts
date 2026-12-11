@@ -16,6 +16,7 @@ import {
   copilotSdkMcpAppDocument,
   copilotSdkMcpServers,
   copilotSdkProposedPlan,
+  copilotSkillMentionCommand,
   copilotSlashCommand,
   makeCopilotSdkEventTranslator,
 } from "./copilotSdkEvents.ts";
@@ -389,4 +390,32 @@ it("clears MCP tool identity on abort and ignores prototype-key tool names", () 
       content: [{ type: "content", content: { type: "text", text: "late" } }],
     },
   ]);
+});
+
+it("parses colon-namespaced slash commands and $skill mentions after T3 instructions", () => {
+  const skills = [{ name: "grill-me" }, { name: "winui:winui-code-review" }];
+  assert.deepEqual(copilotSlashCommand("/winui:winui-code-review MainPage.xaml"), {
+    name: "winui:winui-code-review",
+    input: "MainPage.xaml",
+  });
+  assert.deepEqual(
+    copilotSkillMentionCommand(
+      "<t3_code_instructions>\nrules\n</t3_code_instructions>\n\n$grill-me about my plan",
+      skills,
+    ),
+    { kind: "leading", name: "grill-me", input: "about my plan" },
+  );
+  assert.deepEqual(copilotSkillMentionCommand("€winui:winui-code-review", skills), {
+    kind: "leading",
+    name: "winui:winui-code-review",
+    input: undefined,
+  });
+  assert.deepEqual(
+    copilotSkillMentionCommand(
+      "Review with $winui:winui-code-review and $grill-me for $100",
+      skills,
+    ),
+    { kind: "inline", names: ["winui:winui-code-review", "grill-me"] },
+  );
+  assert.isUndefined(copilotSkillMentionCommand("Costs $100 for $unknown", skills));
 });

@@ -50,6 +50,11 @@ function makeFakes() {
   let history: ReadonlyArray<SessionEvent> = [];
   let sessionConfig: Parameters<CopilotSdkClient["createSession"]>[0] | undefined;
   let commandResult: CopilotSdkCommandResult = { kind: "text", text: "Session Usage" };
+  let sessionCommands: ReadonlyArray<{
+    readonly name: string;
+    readonly description: string;
+    readonly kind?: string;
+  }> = [{ name: "usage", description: "Show usage", kind: "builtin" }];
   let models: ReadonlyArray<Model> = [];
   let auto: CopilotSdkModelCatalog["auto"];
   let currentModelId = "model-a";
@@ -125,7 +130,7 @@ function makeFakes() {
       calls.push("compact");
       return { success: compactSucceeds };
     },
-    commands: async () => [{ name: "usage", description: "Show usage" }],
+    commands: async () => sessionCommands,
     invokeCommand: async (name, input) => {
       calls.push(`invoke:${name}:${input ?? ""}`);
       return commandResult;
@@ -150,6 +155,7 @@ function makeFakes() {
     authStatus: async () => ({ isAuthenticated: true }),
     getQuota: async () => ({ quotaSnapshots: {} }),
     serverCommands: async () => [],
+    discoverSkills: async () => [],
     listModels: async () => {
       listModelsCalls += 1;
       return { models: [...models], ...(auto === undefined ? {} : { auto }) };
@@ -214,6 +220,9 @@ function makeFakes() {
     },
     setCommandResult: (result: CopilotSdkCommandResult) => {
       commandResult = result;
+    },
+    setCommands: (next: typeof sessionCommands) => {
+      sessionCommands = next;
     },
     setModels: (
       next: ReadonlyArray<Model>,
@@ -833,6 +842,67 @@ it.effect("refuses to fork from a turn its session does not have", () =>
     assert.include(failure.message, "gone");
     assert.deepEqual(fakes.calls, ["sessionHistory:source"]);
   }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "enables config discovery, hides skill commands from slash updates, and invokes $skill mentions",
+  () =>
+    Effect.gen(function* () {
+      const fakes = makeFakes();
+      fakes.setCommands([
+        { name: "usage", description: "Show usage", kind: "builtin" },
+        { name: "winui:winui-code-review", description: "Review WinUI", kind: "skill" },
+      ]);
+      fakes.setCommandResult({
+        kind: "agent-prompt",
+        prompt: '<skill-context name="winui-code-review">check xaml</skill-context>',
+        displayPrompt: "/winui:winui-code-review",
+      });
+      const runtime = yield* makeCopilotSdkRuntime({ cwd: "/repo", client: fakes.client });
+      const availableCommands: Array<ReadonlyArray<string>> = [];
+      yield* runtime.handleSessionUpdate((notification) =>
+        Effect.sync(() => {
+          if (notification.update.sessionUpdate === "available_commands_update") {
+            availableCommands.push(
+              notification.update.availableCommands.map((command) => command.name),
+            );
+          }
+        }),
+      );
+      yield* runtime.start();
+      assert.isTrue(fakes.sessionConfig().enableConfigDiscovery);
+      assert.deepEqual(availableCommands, [["usage"]]);
+
+      const leading = yield* runtime
+        .prompt({
+          prompt: [
+            {
+              type: "text",
+              text: "<t3_code_instructions>\nrules\n</t3_code_instructions>\n\n$winui:winui-code-review MainPage.xaml",
+            },
+          ],
+        })
+        .pipe(Effect.forkChild);
+      yield* Effect.yieldNow;
+      fakes.emit(event("session.idle"));
+      yield* Fiber.join(leading);
+
+      const inline = yield* runtime
+        .prompt({
+          prompt: [{ type: "text", text: "Please run $winui:winui-code-review here" }],
+        })
+        .pipe(Effect.forkChild);
+      yield* Effect.yieldNow;
+      fakes.emit(event("session.idle"));
+      yield* Fiber.join(inline);
+
+      assert.deepEqual(fakes.calls, [
+        "invoke:winui:winui-code-review:MainPage.xaml",
+        'send:<t3_code_instructions>\nrules\n</t3_code_instructions>\n\n<skill-context name="winui-code-review">check xaml</skill-context>',
+        "invoke:winui:winui-code-review:",
+        'send:Please run $winui:winui-code-review here\n\n<skill-context name="winui-code-review">check xaml</skill-context>',
+      ]);
+    }).pipe(Effect.scoped),
 );
 
 it("limits only an investigation to read-only tools behind the hook", async () => {

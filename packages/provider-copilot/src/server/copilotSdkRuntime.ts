@@ -49,11 +49,13 @@ import {
   copilotSdkInjectedSteerId,
   copilotSdkMcpServers,
   copilotSdkPrompt,
+  copilotSkillMentionCommand,
   copilotSlashCommand,
   copilotContextTiers,
   currentAutoTier,
   makeCopilotSdkEventTranslator,
   makeInitializeResult,
+  splitT3Instructions,
   stringField,
   visibleCopilotAutoTiers,
 } from "./copilotSdkEvents.ts";
@@ -308,13 +310,15 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     commands = yield* sdk("session/commands", () => active.commands());
     yield* emit(active.sessionId, {
       sessionUpdate: "available_commands_update",
-      availableCommands: commands.map((command) => ({
-        name: command.name,
-        description: command.description,
-        ...(command.input === undefined
-          ? {}
-          : { input: { type: "text" as const, hint: command.input.hint } }),
-      })),
+      availableCommands: commands
+        .filter((command) => command.kind !== "skill")
+        .map((command) => ({
+          name: command.name,
+          description: command.description,
+          ...(command.input === undefined
+            ? {}
+            : { input: { type: "text" as const, hint: command.input.hint } }),
+        })),
     });
   });
 
@@ -532,6 +536,8 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     return {
       clientName: "t3-code",
       workingDirectory: options.cwd,
+      // Without this, Copilot SDK sessions only load built-in skills and ignore user/project/plugin skills.
+      enableConfigDiscovery: true,
       ...(options.systemInstructions === undefined
         ? {}
         : { systemMessage: { mode: "append" as const, content: options.systemInstructions } }),
@@ -877,6 +883,7 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
   ) {
     const active = yield* requireSession;
     const message = copilotSdkPrompt(payload.prompt);
+    const { prefix } = splitT3Instructions(message.prompt);
     const slash = copilotSlashCommand(message.prompt);
     let outgoing = message;
     // `send` drops a slash command silently, so a known command goes through `invoke`.
@@ -898,7 +905,29 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
         }
         return { stopReason: "end_turn" } satisfies AcpSchema.PromptResponse;
       }
-      outgoing = { ...message, prompt: result.prompt };
+      outgoing = { ...message, prompt: `${prefix}${result.prompt}` };
+    } else {
+      const skillCommands = commands.filter((command) => command.kind === "skill");
+      const mention = copilotSkillMentionCommand(message.prompt, skillCommands);
+      if (mention?.kind === "leading") {
+        const result = yield* sdk("session/prompt", () =>
+          active.invokeCommand(mention.name, mention.input),
+        ).pipe(Effect.orElseSucceed(() => undefined));
+        if (result?.kind === "agent-prompt") {
+          outgoing = { ...message, prompt: `${prefix}${result.prompt}` };
+        }
+      } else if (mention?.kind === "inline") {
+        const expanded = yield* Effect.forEach(mention.names, (name) =>
+          sdk("session/prompt", () => active.invokeCommand(name, undefined)).pipe(
+            Effect.map((result) => (result.kind === "agent-prompt" ? result.prompt : undefined)),
+            Effect.orElseSucceed(() => undefined),
+          ),
+        );
+        const blocks = expanded.filter((block): block is string => block !== undefined);
+        if (blocks.length > 0) {
+          outgoing = { ...message, prompt: `${message.prompt}\n\n${blocks.join("\n\n")}` };
+        }
+      }
     }
     const done = yield* Deferred.make<AcpSchema.PromptResponse, AcpErrors.AcpError>();
     const current: ActivePrompt = { done, steered: false, userCancelled: false };
