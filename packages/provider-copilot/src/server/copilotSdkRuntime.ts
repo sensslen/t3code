@@ -1108,6 +1108,12 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
     })),
     getConfigOptions: SubscriptionRef.get(configOptions),
     configOptionChanges: SubscriptionRef.changes(configOptions),
+    newSession: (activation) =>
+      connect.pipe(
+        Effect.andThen(buildSessionConfig(activation)),
+        Effect.flatMap((config) => sdk("session/new", () => client.createSession(config))),
+        Effect.flatMap(adopt),
+      ),
     loadSession: (sessionId, activation) =>
       connect.pipe(Effect.andThen(resume(sessionId, activation))),
     resumeSession: (sessionId, activation) =>
