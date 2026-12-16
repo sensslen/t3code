@@ -45,7 +45,7 @@ const MODEL_SELECTION: ModelSelection = {
   instanceId: INSTANCE_ID,
   model: "model-a",
 };
-const RUNTIME_POLICY: ProviderAdapter.ProviderAdapterV2RuntimePolicy = {
+const RUNTIME_POLICY: ProviderAdapter.ProviderAdapterRuntimePolicy = {
   cwd: "/repo",
   interactionMode: "default",
   runtimeMode: "approval-required",
@@ -97,7 +97,7 @@ const makeTestLayer = () => {
   return Layer.mergeAll(
     NodeServices.layer,
     NodeCrypto.layer,
-    IdAllocator.layer,
+    IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
     McpProviderSessions.layer,
     hostLayer,
   );
@@ -194,12 +194,12 @@ function makeFakeSdkClient() {
 function makeTurnInput(
   threadId: ThreadId,
   providerThread: Parameters<
-    ProviderAdapter.ProviderAdapterV2SessionRuntime["startTurn"]
+    ProviderAdapter.ProviderAdapterSessionRuntime["startTurn"]
   >[0]["providerThread"],
   runId: RunId,
   ordinal: number,
   text: string,
-): ProviderAdapter.ProviderAdapterV2TurnInput {
+): ProviderAdapter.ProviderAdapterTurnInput {
   const now = DateTime.nowUnsafe();
   return {
     appThread: {
@@ -252,7 +252,7 @@ it.layer(makeTestLayer(), { excludeTestServices: true })(
   "GitHub Copilot adapter v2 integration",
   (it) => {
     it.effect(
-      "wires steering, approval feedback, compaction, MCP apps, and task cancellation through makeAcpAdapterV2",
+      "wires steering, approval feedback, compaction, MCP apps, and task cancellation through makeAcpAdapter",
       () =>
         Effect.gen(function* () {
           const fake = makeFakeSdkClient();
@@ -279,7 +279,7 @@ it.layer(makeTestLayer(), { excludeTestServices: true })(
             runtimePolicy: RUNTIME_POLICY,
           });
 
-          const received = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+          const received = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
           const drain = yield* Stream.runForEach(session.events, (ev) =>
             Queue.offer(received, ev).pipe(Effect.asVoid),
           ).pipe(Effect.forkScoped);

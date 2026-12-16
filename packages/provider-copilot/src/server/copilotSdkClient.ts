@@ -5,7 +5,7 @@ import {
   type SessionEvent,
   type SessionOptionsBase,
 } from "@microsoft/copilot-sdk";
-// @effect-diagnostics-next-line nodeBuiltinImport:off - The SDK client is built synchronously, outside any Effect runtime.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- The SDK client is built synchronously, outside any Effect runtime.
 import * as NodeFS from "node:fs";
 
 import { unknownRecord } from "@t3tools/provider-acp/server/clientPolicy";
@@ -156,12 +156,12 @@ export interface CopilotSdkSession {
   readonly cancelTask: (toolCallId: string) => Promise<boolean>;
   readonly mcpAppTools: (
     server: string,
-  ) => Promise<ReadonlyArray<ProviderAdapter.ProviderAdapterV2McpTool>>;
+  ) => Promise<ReadonlyArray<ProviderAdapter.ProviderAdapterMcpTool>>;
   readonly callMcpAppTool: (input: {
     readonly server: string;
     readonly tool: string;
     readonly arguments: Record<string, unknown>;
-  }) => Promise<ProviderAdapter.ProviderAdapterV2McpCallToolResult>;
+  }) => Promise<ProviderAdapter.ProviderAdapterMcpCallToolResult>;
   readonly readMcpAppResource: (
     server: string,
     uri: string,
@@ -206,7 +206,7 @@ export interface CopilotSdkClient {
   readonly forceStop: () => Promise<void>;
 }
 
-function normalizeMcpAppTool(raw: unknown): ProviderAdapter.ProviderAdapterV2McpTool | undefined {
+function normalizeMcpAppTool(raw: unknown): ProviderAdapter.ProviderAdapterMcpTool | undefined {
   const entry = unknownRecord(raw);
   if (entry === undefined || typeof entry.name !== "string") return undefined;
   return {
@@ -218,7 +218,7 @@ function normalizeMcpAppTool(raw: unknown): ProviderAdapter.ProviderAdapterV2Mcp
 
 function normalizeMcpAppCallToolResult(
   raw: unknown,
-): ProviderAdapter.ProviderAdapterV2McpCallToolResult {
+): ProviderAdapter.ProviderAdapterMcpCallToolResult {
   const entry = unknownRecord(raw);
   return {
     content: Array.isArray(entry?.content) ? entry.content : [],
@@ -314,8 +314,7 @@ function withinUtilityStage<A>(work: Promise<A>, timeoutMs: number): Promise<A |
   return Promise.race([
     work,
     new Promise<undefined>((resolve) => {
-      // Promise code outside any Effect runtime, like the SDK calls it wraps.
-      // @effect-diagnostics-next-line globalTimers:off
+      // oxlint-disable-next-line effecttsgo/global-timers -- Promise code outside any Effect runtime, like the SDK calls it wraps.
       timer = setTimeout(() => resolve(undefined), timeoutMs);
     }),
   ]).finally(() => clearTimeout(timer));

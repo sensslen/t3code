@@ -8,10 +8,10 @@ import * as AcpErrors from "effect-acp/errors";
 
 import { ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts";
 import {
-  AcpProviderCapabilitiesV2,
-  makeAcpAdapterV2,
-  type AcpAdapterV2Flavor,
-  type AcpAdapterV2RuntimeInput,
+  AcpProviderCapabilities,
+  makeAcpAdapter,
+  type AcpAdapterFlavor,
+  type AcpAdapterRuntimeInput,
 } from "@t3tools/provider-acp/server/adapter";
 import { makeAcpNativeLoggerFactory } from "@t3tools/provider-acp/server/nativeLogging";
 import {
@@ -59,22 +59,21 @@ import {
 
 export const GITHUB_COPILOT_PROVIDER = ProviderDriverKind.make("githubCopilot");
 
-const DEFAULT_SETTINGS = Schema.decodeSync(GitHubCopilotSettings)({});
 const isAcpRequestError = Schema.is(AcpErrors.AcpRequestError);
 
 const GitHubCopilotProviderCapabilitiesV2 = {
-  ...AcpProviderCapabilitiesV2,
-  sessions: { ...AcpProviderCapabilitiesV2.sessions, supportsModelSwitchInSession: true },
-  planning: { ...AcpProviderCapabilitiesV2.planning, emitsProposedPlan: true },
+  ...AcpProviderCapabilities,
+  sessions: { ...AcpProviderCapabilities.sessions, supportsModelSwitchInSession: true },
+  planning: { ...AcpProviderCapabilities.planning, emitsProposedPlan: true },
   subagents: {
-    ...AcpProviderCapabilitiesV2.subagents,
+    ...AcpProviderCapabilities.subagents,
     supportsSubagents: true,
     emitsSubagentLifecycle: true,
   },
-  tools: { ...AcpProviderCapabilitiesV2.tools, supportsMcpTools: true },
+  tools: { ...AcpProviderCapabilities.tools, supportsMcpTools: true },
   // An interrupt ends the main turn's running tool but leaves its background agents alive.
   turns: {
-    ...AcpProviderCapabilitiesV2.turns,
+    ...AcpProviderCapabilities.turns,
     supportsActiveSteering: true,
     activeSteeringAcceptsAttachments: true,
     activeSteeringInterruptsTools: true,
@@ -84,7 +83,7 @@ const GitHubCopilotProviderCapabilitiesV2 = {
 
 function makeCopilotSdkMcpApps(
   runtime: () => AcpSessionRuntime.AcpSessionRuntime["Service"],
-): ProviderAdapter.ProviderAdapterV2McpApps {
+): ProviderAdapter.ProviderAdapterMcpApps {
   const run = <A>(
     operation: string,
     call: (
@@ -126,12 +125,12 @@ export interface GitHubCopilotAdapterV2Options {
   readonly fileSystem: FileSystem.FileSystem;
   readonly path: Path.Path;
   readonly selfInvocation: SelfInvocation;
-  readonly continuationRequests?: Parameters<typeof makeAcpAdapterV2>[0]["continuationRequests"];
-  readonly nativeLogging?: Parameters<typeof makeAcpAdapterV2>[0]["nativeLogging"];
-  readonly makeRuntime?: AcpAdapterV2Flavor["makeRuntime"];
+  readonly continuationRequests?: Parameters<typeof makeAcpAdapter>[0]["continuationRequests"];
+  readonly nativeLogging?: Parameters<typeof makeAcpAdapter>[0]["nativeLogging"];
+  readonly makeRuntime?: AcpAdapterFlavor["makeRuntime"];
 }
 
-function makeFlavor(options: GitHubCopilotAdapterV2Options): AcpAdapterV2Flavor {
+function makeFlavor(options: GitHubCopilotAdapterV2Options): AcpAdapterFlavor {
   const routing = makeCopilotSubagentRouting();
   return {
     driver: GITHUB_COPILOT_PROVIDER,
@@ -164,7 +163,7 @@ function makeFlavor(options: GitHubCopilotAdapterV2Options): AcpAdapterV2Flavor 
     sessionCarriesT3Instructions: copilotSdkCarriesSystemInstructions,
     makeRuntime:
       options.makeRuntime ??
-      Effect.fnUntraced(function* (input: AcpAdapterV2RuntimeInput) {
+      Effect.fnUntraced(function* (input: AcpAdapterRuntimeInput) {
         const { processEnvironment, ...runtimeInput } = input;
         const env = { ...options.environment, ...processEnvironment };
         const binary = options.settings.binaryPath || "copilot";
@@ -191,7 +190,7 @@ function makeFlavor(options: GitHubCopilotAdapterV2Options): AcpAdapterV2Flavor 
 export const makeGitHubCopilotAdapterV2 = Effect.fn("makeGitHubCopilotAdapterV2")(function* (
   options: GitHubCopilotAdapterV2Options,
 ) {
-  return yield* makeAcpAdapterV2({
+  return yield* makeAcpAdapter({
     instanceId: options.instanceId,
     flavor: makeFlavor(options),
     selfInvocation: options.selfInvocation,
@@ -216,9 +215,6 @@ export const GitHubCopilotAdapterV2Driver: ProviderAdapterDriver<
   GitHubCopilotSettings,
   GitHubCopilotAdapterV2DriverEnv
 > = {
-  driverKind: GITHUB_COPILOT_PROVIDER,
-  configSchema: GitHubCopilotSettings,
-  defaultConfig: (): GitHubCopilotSettings => DEFAULT_SETTINGS,
   create: Effect.fn("GitHubCopilotAdapterV2Driver.create")(
     function* (input: ProviderAdapterDriverCreateInput<GitHubCopilotSettings>) {
       const hostEnvironment = yield* HostProcess.Environment;
